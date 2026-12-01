@@ -738,6 +738,9 @@ describe("MCP relay reloading its own script", () => {
   });
 });
 
+// Each version differs in size and mtime: a fast disk can hand a new file the
+// inode number of an earlier one within the same millisecond (seen on the
+// Node 20 CI runner), and a real update never repeats all three.
 describe.skipIf(process.platform === "win32")("watching the client script", () => {
   async function script(body: string, ageMs: number) {
     const dir = await mkdtemp(path.join(tmpdir(), "prodex-reload-"));
@@ -758,9 +761,9 @@ describe.skipIf(process.platform === "win32")("watching the client script", () =
     const file = await script("v1", 60_000);
     const reload = scriptReloader(file, options());
     expect(reload?.changed()).toBe(false);
-    await replace(file, "v2", 0);
+    await replace(file, "v2v2", 0);
     expect(reload?.changed()).toBe(false);
-    await replace(file, "v3", 60_000);
+    await replace(file, "v3v3v3", 120_000);
     expect(reload?.changed()).toBe(true);
   });
 
@@ -768,11 +771,11 @@ describe.skipIf(process.platform === "win32")("watching the client script", () =
     const file = await script("v1", 60_000);
     const execve = vi.fn(() => { throw new Error("ENOEXEC"); });
     const reload = scriptReloader(file, options(execve));
-    await replace(file, "v2", 60_000);
+    await replace(file, "v2v2", 90_000);
     expect(() => reload?.exec("{}")).toThrow("ENOEXEC");
     expect(execve).toHaveBeenCalledWith("/node", ["/node", "/x/client.mjs", "mcp"], { PRODEX_RELAY_HANDOVER: "{}" });
     expect(reload?.changed()).toBe(false);
-    await replace(file, "v3", 60_000);
+    await replace(file, "v3v3v3", 120_000);
     expect(reload?.changed()).toBe(true);
   });
 
@@ -815,13 +818,13 @@ runMcpRelay(["unused"], {
     const script = path.join(dir, "relay.mjs");
     const mark = path.join(dir, "mark");
     await writeFile(path.join(dir, "server.mjs"), fakeServer);
-    const install = async (version: string) => {
+    const install = async (version: string, ageMs: number) => {
       await writeFile(`${script}.staged`, host(dir, version));
-      const old = (Date.now() - 60_000) / 1000;
+      const old = (Date.now() - ageMs) / 1000;
       await utimes(`${script}.staged`, old, old);
       await rename(`${script}.staged`, script);
     };
-    await install("v1");
+    await install("v1", 60_000);
     const relay = spawnProcess(process.execPath, [script], { env: { ...process.env, RELOAD_MARK: mark }, stdio: ["pipe", "pipe", "ignore"] });
     const received = lineReader(relay.stdout as unknown as PassThrough);
     const waitFor = async (predicate: () => boolean) => {
@@ -833,7 +836,7 @@ runMcpRelay(["unused"], {
     send(initialize);
     await waitFor(() => received().some(message => message.id === 1));
     send(initialized);
-    await install("v2");
+    await install("version 2", 120_000);
     send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     await waitFor(() => received().some(message => message.id === 2));
 
