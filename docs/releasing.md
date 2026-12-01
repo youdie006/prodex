@@ -16,6 +16,20 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## M3 Reboot and Unattended Container Start 2026-12-02
+
+The M3 Mac shut down at 08:46 KST on 2026-12-02 (23:46 UTC on 2026-12-01) and booted at 08:47 (`last reboot`). The record shows an orderly shutdown; it was not started from this session. The container watch reported the container's new start time at 23:48 UTC.
+
+**Unattended start after a real reboot (first time verified)**
+- After the console login, the LaunchAgent `io.github.youdie006.prodex.colima-prodex-check` started colima `prodex-check`. Its log shows provisioning at 08:48:26 KST and done at 08:48:30.
+- The container started at 23:48:28 UTC with the same image as before (`9fe71dfab3a1`, `container/redesign-patches` `cccad7c`) and the 4 GiB memory limit. It was healthy, and the M3 checkout is still at `cccad7c`.
+- About 2 minutes after boot:
+  - `status` reported ready, with no blocker.
+  - `pro browser check`: `chatgpt: ok logged_in=true composer=true`. The login survived the reboot.
+  - `pro browser smoke`: `PRODEX_PRO_SMOKE_OK` in 28 s, `requestVerified: true`.
+  - Five `container-client.mjs mcp` relays were connected again on the host.
+- The 2026-11-10 setup had verified only a cold start (`colima stop`, then `launchctl kickstart`). A real restart followed by a login is now verified too. A real Broken-VM recovery is still untested.
+
 ## WSL Browser Tab Crash 2026-12-01
 
 The WSL container's ChatGPT tab renderer died at about 01:11 UTC on 2026-12-01. The container watch reported `browser_tab_crashed` at 01:12. The browser process, the container and M3 were unaffected.
