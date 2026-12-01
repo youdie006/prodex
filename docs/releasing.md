@@ -16,6 +16,33 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## WSL Browser Tab Crash 2026-12-01
+
+The WSL container's ChatGPT tab renderer died at about 01:11 UTC on 2026-12-01. The container watch reported `browser_tab_crashed` at 01:12. The browser process, the container and M3 were unaffected.
+
+**What the evidence shows**
+- The tab had sat idle on a conversation page since a consult on 2026-11-30 (last navigation 05:10 UTC). Nothing was being sent: the send lock was free, and no bridge task or result exists after 00:50.
+- It was not memory. The cgroup's `memory.events` showed `max 0` and `oom_kill 0` on the 4 GiB limit, and the kernel log has no OOM kill. The container used 1.9 GiB at 00:23 and 1.4 GiB after the renderer was gone.
+- The container log has no lines between 00:55 and 01:15. `/dev/shm` was empty. The browser main process, GPU process and zygotes kept running (up 3.75 days).
+- The kernel log's only fatal signal in that hour (01:18 UTC, signal 5) came from Google Chrome on the WSL host (`/opt/google/chrome`), not from the container's Chromium.
+- prodex's only SIGKILL path (`endWedgedBrowser`) targets a wedged browser main process, and the container service's kill path targets its own children. Neither touched the renderer.
+- The container's crashpad database (`/home/node/.config/chromium/Crash Reports`) has never held a file, not even after the six browser exits of 2026-11-25. A missing dump therefore proves nothing.
+- The cause is not known. It may have been a renderer crash or a kill; nothing that is left tells them apart.
+
+**Recovery, on the user's go-ahead**
+- Send lock free. The crashed page target was sent to `https://chatgpt.com/` with CDP `Page.navigate`.
+- That load got Cloudflare's check, which cleared by itself about 2 minutes later (01:48:33 UTC), as on 2026-11-27. prodex only read the page while waiting.
+- Afterwards:
+  - `status` reported ready.
+  - `pro browser check`: `chatgpt: ok`.
+  - `pro browser smoke`: `PRODEX_PRO_SMOKE_OK`, 27 s, `requestVerified: true`.
+  - No thread errors. The tab was returned home.
+
+**Watch for next time**
+- A passive browser-level CDP listener runs inside the container (scratchpad `renderer-watch.mjs`, restarted by `renderer-watch.sh`). It never touches a page.
+- It logs Chromium's own `Target.targetCrashed` status and exit code for any renderer, and every 5 minutes the renderers' memory, the cgroup memory, `/dev/shm` and the process count.
+- First sample, 01:49 UTC, 3.5 minutes after the reload: the ChatGPT tab's renderer used 575 MB, all Chromium processes 1.2 GiB, and the cgroup 2.2 GiB.
+
 ## 0.40.62 Release Record
 
 Release commit `c586b45` on `main` (cut after PR #132, merge `2ca9784`); tag `v0.40.62`, published 2026-11-27, on the user's go-ahead. It carries one fix: the wait for a Cloudflare check that prodex's own crashed-tab reload brought on. The next section covers the change and the container swaps.
