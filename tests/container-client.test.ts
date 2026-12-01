@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn as spawnProcess, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -21,6 +21,8 @@ import {
   selectClipboard,
   runStreaming,
   runMcpRelay,
+  scriptReloader,
+  takeRelayHandover,
   copyViewerPassword,
   writeClipboard,
   explainUnavailable
@@ -632,6 +634,218 @@ describe("MCP relay across container restarts", () => {
     await expect(running).resolves.toBe(0);
     expect(spawn).toHaveBeenCalledTimes(2);
   });
+});
+
+// Measured 2026-12-01: eleven Claude Code sessions still ran the client script
+// from 2026-11-01 morning, so their consults went out without the default
+// model that the same day's fix added. The relay kept them connected across the
+// container swap, but nothing replaced the relay itself. It now re-executes its
+// own script in place when that file changed and nothing is in flight.
+describe("MCP relay reloading its own script", () => {
+  const toolsList = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+  const reloadFake = (changed = true) => ({ changed: vi.fn(() => changed), exec: vi.fn((_handover: string) => {}) });
+
+  async function connectedWith(options: Record<string, unknown>) {
+    const relay = startRelay(options);
+    relay.parent.send(initialize);
+    await settle();
+    relay.children[0].answer({ jsonrpc: "2.0", id: 1, result: serverInfo });
+    relay.parent.send(initialized);
+    await settle();
+    return relay;
+  }
+
+  it("hands the handshake and the request it read to the new script when idle", async () => {
+    const reload = reloadFake();
+    const { parent } = await connectedWith({ reload });
+    parent.send(toolsList(2));
+    await settle();
+    expect(reload.exec).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(reload.exec.mock.calls[0][0])).toEqual({
+      initialize: JSON.stringify(initialize),
+      initialized: JSON.stringify(initialized),
+      line: JSON.stringify(toolsList(2))
+    });
+  });
+
+  it("waits while a request is in flight", async () => {
+    const reload = reloadFake();
+    const { parent, children } = await connectedWith({ reload });
+    reload.changed.mockReturnValue(false);
+    parent.send(toolsList(2));
+    await settle();
+    reload.changed.mockReturnValue(true);
+    parent.send(toolsList(3));
+    await settle();
+    expect(reload.exec).not.toHaveBeenCalled();
+    children[0].answer({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+    children[0].answer({ jsonrpc: "2.0", id: 3, result: { tools: [] } });
+    await settle();
+    parent.send(toolsList(4));
+    await settle();
+    expect(reload.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while more input was read with the request", async () => {
+    const reload = reloadFake();
+    const { parent } = await connectedWith({ reload });
+    parent.stdin.write(`${JSON.stringify(toolsList(2))}\n${JSON.stringify(toolsList(3))}\n`);
+    await settle();
+    expect(reload.exec).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the running script when the reload fails", async () => {
+    const reload = reloadFake();
+    reload.exec.mockImplementation(() => { throw new Error("exec format error"); });
+    const logged: string[] = [];
+    const { parent, children } = await connectedWith({ reload, log: (line: string) => logged.push(line) });
+    parent.send(toolsList(2));
+    await settle();
+    expect(children[0].received().at(-1)).toEqual(toolsList(2));
+    children[0].answer({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+    await settle();
+    expect(parent.received().at(-1)).toEqual({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+    expect(logged.join("\n")).toMatch(/reload failed \(exec format error\)/);
+  });
+
+  it("starts from a handover: replays the handshake, asks for the tools again and answers the request", async () => {
+    const handover = { initialize: JSON.stringify(initialize), initialized: JSON.stringify(initialized), line: JSON.stringify(toolsList(2)) };
+    const { parent, children, running } = startRelay({ handover });
+    await settle();
+    const [replay] = children[0].received();
+    expect(replay).toMatchObject({ method: "initialize", params: initialize.params });
+    children[0].answer({ jsonrpc: "2.0", id: replay.id, result: serverInfo });
+    await settle();
+    expect(children[0].received().slice(1)).toEqual([initialized, toolsList(2)]);
+    children[0].answer({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+    await settle();
+    expect(parent.received()).toEqual([
+      { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+      { jsonrpc: "2.0", id: 2, result: { tools: [] } }
+    ]);
+    parent.stdin.end();
+    await settle();
+    children[0].exit(0);
+    await expect(running).resolves.toBe(0);
+  });
+
+  it("takes the handover out of the environment once", () => {
+    const env: Record<string, string> = { PRODEX_RELAY_HANDOVER: JSON.stringify({ initialize: "a", initialized: "b", line: "c" }) };
+    expect(takeRelayHandover(env)).toEqual({ initialize: "a", initialized: "b", line: "c" });
+    expect(env).toEqual({});
+    expect(takeRelayHandover({ PRODEX_RELAY_HANDOVER: "{not json" })).toBeUndefined();
+    expect(takeRelayHandover({})).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("watching the client script", () => {
+  async function script(body: string, ageMs: number) {
+    const dir = await mkdtemp(path.join(tmpdir(), "prodex-reload-"));
+    const file = path.join(dir, "container-client.mjs");
+    await replace(file, body, ageMs);
+    return file;
+  }
+  async function replace(file: string, body: string, ageMs: number) {
+    const staged = `${file}.staged`;
+    await writeFile(staged, body);
+    const when = (Date.now() - ageMs) / 1000;
+    await utimes(staged, when, when);
+    await rename(staged, file);
+  }
+  const options = (execve = vi.fn()) => ({ env: {}, platform: "linux", execve, argv: ["node", "/x/client.mjs", "mcp"], execPath: "/node", execArgv: [] });
+
+  it("reports a replaced script only once it has settled", async () => {
+    const file = await script("v1", 60_000);
+    const reload = scriptReloader(file, options());
+    expect(reload?.changed()).toBe(false);
+    await replace(file, "v2", 0);
+    expect(reload?.changed()).toBe(false);
+    await replace(file, "v3", 60_000);
+    expect(reload?.changed()).toBe(true);
+  });
+
+  it("re-executes the same command with the handover and does not retry a replacement that failed", async () => {
+    const file = await script("v1", 60_000);
+    const execve = vi.fn(() => { throw new Error("ENOEXEC"); });
+    const reload = scriptReloader(file, options(execve));
+    await replace(file, "v2", 60_000);
+    expect(() => reload?.exec("{}")).toThrow("ENOEXEC");
+    expect(execve).toHaveBeenCalledWith("/node", ["/node", "/x/client.mjs", "mcp"], { PRODEX_RELAY_HANDOVER: "{}" });
+    expect(reload?.changed()).toBe(false);
+    await replace(file, "v3", 60_000);
+    expect(reload?.changed()).toBe(true);
+  });
+
+  it("is off without process.execve, on Windows, or when PRODEX_RELAY_NO_RELOAD=1", async () => {
+    const file = await script("v1", 60_000);
+    // null, since an undefined option falls back to the real process.execve.
+    expect(scriptReloader(file, { ...options(), execve: null })).toBeUndefined();
+    expect(scriptReloader(file, { ...options(), platform: "win32" })).toBeUndefined();
+    expect(scriptReloader(file, { ...options(), env: { PRODEX_RELAY_NO_RELOAD: "1" } })).toBeUndefined();
+  });
+});
+
+// The real thing: a relay process whose script is replaced keeps its pid and
+// its client connection, and the new script answers the request.
+describe.skipIf(typeof process.execve !== "function" || process.platform === "win32")("reloading a running relay process", () => {
+  const fakeServer = `import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", line => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  const result = message.method === "initialize"
+    ? { protocolVersion: "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" } }
+    : { tools: [{ name: "pro_consult" }] };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
+});`;
+  const host = (dir: string, version: string) => `// ${version}
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { runMcpRelay, scriptReloader, takeRelayHandover } from ${JSON.stringify(path.resolve("scripts/container-client.mjs"))};
+const handover = takeRelayHandover();
+if (handover) writeFileSync(process.env.RELOAD_MARK, String(process.pid));
+runMcpRelay(["unused"], {
+  spawn: (_command, _args, options) => spawn(process.execPath, [${JSON.stringify(path.join(dir, "server.mjs"))}], options),
+  retryDelaysMs: [0], log: () => {}, handover, reload: scriptReloader(fileURLToPath(import.meta.url))
+}).then(code => { process.exitCode = code; });
+`;
+
+  it("keeps the pid and the connection, and the new script answers", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "prodex-relay-exec-"));
+    const script = path.join(dir, "relay.mjs");
+    const mark = path.join(dir, "mark");
+    await writeFile(path.join(dir, "server.mjs"), fakeServer);
+    const install = async (version: string) => {
+      await writeFile(`${script}.staged`, host(dir, version));
+      const old = (Date.now() - 60_000) / 1000;
+      await utimes(`${script}.staged`, old, old);
+      await rename(`${script}.staged`, script);
+    };
+    await install("v1");
+    const relay = spawnProcess(process.execPath, [script], { env: { ...process.env, RELOAD_MARK: mark }, stdio: ["pipe", "pipe", "ignore"] });
+    const received = lineReader(relay.stdout as unknown as PassThrough);
+    const waitFor = async (predicate: () => boolean) => {
+      for (let i = 0; i < 400 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 25));
+      expect(predicate()).toBe(true);
+    };
+    const send = (message: Message) => relay.stdin.write(`${JSON.stringify(message)}\n`);
+
+    send(initialize);
+    await waitFor(() => received().some(message => message.id === 1));
+    send(initialized);
+    await install("v2");
+    send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    await waitFor(() => received().some(message => message.id === 2));
+
+    expect(await readFile(mark, "utf8")).toBe(String(relay.pid));
+    expect(received().slice(1)).toEqual([
+      { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+      { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "pro_consult" }] } }
+    ]);
+    const exited = new Promise(resolve => relay.once("close", resolve));
+    relay.stdin.end();
+    expect(await exited).toBe(0);
+  }, 20_000);
 });
 
 // Found 2026-11-10 on M3: run from /tmp, which macOS links to /private/tmp, the

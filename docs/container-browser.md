@@ -391,6 +391,16 @@ The client does not need `/mcp` or a restart. Point the client at a checkout
 that stays on this branch (not one another task switches), because the client
 runs the helper from that path every time it connects.
 
+`mcp` also picks up a newer `scripts/container-client.mjs` itself. When the file
+was replaced (a `git pull` of that checkout, for example) and has not changed for
+two seconds, the next request that arrives with nothing in flight makes the
+helper run the new file in the same process: the client keeps its connection,
+the new helper replays the handshake to a fresh `docker exec`, sends
+`notifications/tools/list_changed` and passes that request on. This needs
+`process.execve` (Node 22.15 or later) and is off on Windows; set
+`PRODEX_RELAY_NO_RELOAD=1` to keep the running helper. Helpers started before
+this change need one `/mcp` reconnect or a session restart to get it.
+
 Register the same helper with your client using absolute executable and checkout
 paths. Keep Docker on that client's PATH:
 

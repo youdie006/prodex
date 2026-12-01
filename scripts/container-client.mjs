@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback, spawn as nodeSpawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFile = promisify(execFileCallback);
@@ -306,7 +306,8 @@ function lineSplitter(onLine) {
     for (let index = buffer.indexOf("\n"); index >= 0; index = buffer.indexOf("\n")) {
       const line = buffer.slice(0, index).replace(/\r$/, "");
       buffer = buffer.slice(index + 1);
-      if (line.trim()) onLine(line);
+      // The rest is what was read past this line; the reload checks it.
+      if (line.trim()) onLine(line, buffer);
     }
   };
 }
@@ -320,6 +321,63 @@ function parseMessage(line) {
   }
 }
 
+export const RELAY_HANDOVER_ENV = "PRODEX_RELAY_HANDOVER";
+const RELOAD_SETTLE_MS = 2000;
+// Well under Linux's 128 KiB limit on one environment string.
+const MAX_HANDOVER_BYTES = 64 * 1024;
+
+function scriptStamp(file, stat) {
+  try {
+    const s = stat(file);
+    return s.isFile() ? { key: `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`, mtimeMs: s.mtimeMs } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// An MCP client keeps this relay for its whole session, which can run for
+// weeks, so a fixed client script reached a running session only after someone
+// restarted it. `changed` says when the script file was replaced and has been
+// still for two seconds (an install may still be writing it); `exec` then
+// re-executes the same command in this process (same pid and stdio, so the
+// client keeps its connection) with the handover in the environment, and
+// throws if that fails. A replacement that failed is not tried again until it
+// changes. Unavailable without process.execve (Node before 22.15), on Windows,
+// or with PRODEX_RELAY_NO_RELOAD=1.
+export function scriptReloader(file, { env = process.env, platform = process.platform, execve = process.execve,
+  stat = statSync, now = Date.now, argv = process.argv, execPath = process.execPath, execArgv = process.execArgv } = {}) {
+  if (typeof execve !== "function" || platform === "win32" || env.PRODEX_RELAY_NO_RELOAD === "1") return undefined;
+  const loaded = scriptStamp(file, stat)?.key;
+  if (!loaded) return undefined;
+  let refused;
+  return {
+    changed() {
+      const current = scriptStamp(file, stat);
+      if (!current || current.key === loaded || current.key === refused) return false;
+      return now() - current.mtimeMs >= RELOAD_SETTLE_MS;
+    },
+    exec(handover) {
+      const current = scriptStamp(file, stat)?.key;
+      try {
+        execve.call(process, execPath, [execPath, ...execArgv, ...argv.slice(1)], { ...env, [RELAY_HANDOVER_ENV]: handover });
+      } catch (error) {
+        refused = current;
+        throw error;
+      }
+    }
+  };
+}
+
+// What a previous run of this script in the same process passed on: the
+// client's initialize and initialized messages and the request it had read.
+export function takeRelayHandover(env = process.env) {
+  const raw = env[RELAY_HANDOVER_ENV];
+  if (raw === undefined) return undefined;
+  delete env[RELAY_HANDOVER_ENV];
+  const handover = parseMessage(raw);
+  return ["initialize", "initialized", "line"].every(key => typeof handover?.[key] === "string") ? handover : undefined;
+}
+
 // MCP over stdio carries one JSON-RPC message per line. A plain pipe ended with
 // its `docker exec`, so a container restart or swap disconnected every client
 // until someone reconnected it by hand. The relay keeps the client's side open:
@@ -329,8 +387,11 @@ function parseMessage(line) {
 // messages to the new server, and then passes on what the client sent meanwhile.
 // A request held too long is answered with why the container is away (from
 // `explainAway`, for example a stopped Docker engine) and what starts it.
+// With `reload` (see scriptReloader) the relay replaces its own script when
+// idle, and a relay started with that `handover` resumes like a reconnect.
 export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDelaysMs = [250, 500, 1000, 2000, 5000],
-  queueTimeoutMs = 60000, log = line => parent.stderr?.write(`${line}\n`), explainAway = async () => undefined } = {}) {
+  queueTimeoutMs = 60000, log = line => parent.stderr?.write(`${line}\n`), explainAway = async () => undefined,
+  reload, handover } = {}) {
   if (parent.stdin.isTTY === true) return runStreaming(args, { parent, spawn, closeInputStopsChild: true });
   return new Promise((resolve, reject) => {
     const ended = new WeakSet();
@@ -472,7 +533,21 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
         becomeReady();
       }
     }
-    const onInput = lineSplitter(line => {
+    // Idle: nothing in flight or held, nothing read past this line (it would
+    // be lost with this process image) and nothing still queued for the client.
+    const idle = rest => ready && rest === "" && replayId === undefined && pending.size === 0 && held.length === 0 &&
+      initializeAnswered && initializedLine !== undefined && !stopping && !(parent.stdout.writableLength > 0);
+    const reloadWith = line => {
+      const passed = JSON.stringify({ initialize: initializeLine, initialized: initializedLine, line });
+      if (Buffer.byteLength(passed) > MAX_HANDOVER_BYTES) return;
+      log("prodex container-client: this client's script changed; reloading it in place.");
+      try {
+        reload.exec(passed);
+      } catch (error) {
+        log(`prodex container-client: reload failed (${error instanceof Error ? error.message : error}); the running version goes on.`);
+      }
+    };
+    const onInput = lineSplitter((line, rest) => {
       const message = parseMessage(line);
       const request = message && "id" in message && typeof message.method === "string";
       if (request && message.method === "initialize") {
@@ -481,6 +556,9 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
         initializeAnswered = false;
       }
       if (message?.method === "notifications/initialized") initializedLine = line;
+      // Only on a request: the handover replays the handshake, so a reload on
+      // the initialized notification would send it twice.
+      if (request && reload && idle(rest) && reload.changed()) reloadWith(line);
       if (ready) return send(line, request ? message.id : undefined);
       // A reply to a request from the server that went away has nowhere to go.
       if (message && !("method" in message)) return;
@@ -510,6 +588,15 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
     parent.on("SIGTERM", onSigterm);
     parent.stdin.on("data", onInput);
     parent.stdin.on("end", onInputEnd);
+    if (handover) {
+      // The client already finished its handshake with the previous script.
+      initializeLine = handover.initialize;
+      initializeId = parseMessage(handover.initialize)?.id;
+      initializeAnswered = true;
+      initializedLine = handover.initialized;
+      const message = parseMessage(handover.line);
+      hold(handover.line, message && "id" in message && typeof message.method === "string" ? message.id : undefined);
+    }
     start();
   });
 }
@@ -681,6 +768,8 @@ export async function writeClipboard(plan, value, { parent = process, spawn = no
 }
 
 export async function runClient(argv = process.argv.slice(2)) {
+  // Out of the environment before anything starts a child process.
+  const handover = takeRelayHandover();
   const parsed = parseClientArgs(argv);
   if (parsed.command === "help") {
     process.stdout.write("Usage: node scripts/container-client.mjs [--context NAME] [--container NAME] status|mcp|pro|viewer|help\n" +
@@ -695,9 +784,15 @@ export async function runClient(argv = process.argv.slice(2)) {
   const activeContext = parsed.context || (process.env.DOCKER_HOST && !process.env.DOCKER_CONTEXT)
     ? undefined : await docker({ context: undefined }, ["context", "show"]);
   const target = freezeTarget(parsed, activeContext);
+  if (parsed.command === "mcp" && handover) {
+    // A reload of a connected relay: the relay itself waits for the container.
+    return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target), handover,
+      reload: scriptReloader(fileURLToPath(import.meta.url)) });
+  }
   const inspect = await inspectContainer(target);
   if (parsed.command === "mcp") {
-    return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target) });
+    return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target),
+      reload: scriptReloader(fileURLToPath(import.meta.url)) });
   }
   if (parsed.command === "pro") {
     return runStreaming(buildDockerExecArgs(target, proArgs));
