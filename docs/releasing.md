@@ -16,6 +16,30 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## WSL Consult Timeout With a Finished Answer 2026-12-02
+
+A Pro consult on the WSL container was sent at 03:17:59 UTC with a 50-minute budget and ended with `send_timeout` at 04:08:08. The prompt had reached the server, because the blocker carries the conversation address. A `pro browser recover` 9 seconds later returned the 7195-character answer with no warnings. The answer's reasoning label reads 5 min 58 s, so the answer was probably finished long before the deadline.
+
+**What the send saw**
+- Read afterwards, prodex's own `answerExpression` sees the finished page correctly:
+  - 2 user and 2 assistant messages, not generating, with the request marker present;
+  - `hasFreshChatGptAnswer` is true for a baseline of 0 or 1.
+- At its deadline the send loop returns a partial answer when any new usable assistant message exists (`hasPartialChatGptAnswer`). It threw `send_timeout` instead. So its last read in the pinned conversation did not show a new usable assistant message.
+- Still not established: whether ChatGPT finished late, or prodex misread the page during the wait. Nothing recorded the page during the wait:
+  - the page shows no message times;
+  - prodex keeps no per-poll log unless `PRODEX_DEBUG_SEND` is set.
+
+**Client logs**
+- The task's `source` is `codex`, but prodex writes `codex` for every consult whatever the client (`src/cli-pro.ts`). The field does not identify the caller.
+- The Codex session logs and thread database on the WSL host hold no consult in that window. The calling client is unknown.
+
+**Instrumentation added**
+- A passive send sampler now runs in the WSL container. While the send lock is held, it reads the tab once right away and then every 30 s, using prodex's `answerExpression`.
+- The expression's one page write, which expands a collapsed user turn, is switched off during each read.
+- It logs only counts, flags, string lengths and short hashes, plus page visibility and focus.
+- It runs from the maintainer's session and is not part of the image.
+- The next timeout of this kind will show whether the page or prodex stalled.
+
 ## M3 Reboot and Unattended Container Start 2026-12-02
 
 The M3 Mac shut down at 08:46 KST on 2026-12-02 (23:46 UTC on 2026-12-01) and booted at 08:47 (`last reboot`). The record shows an orderly shutdown; it was not started from this session. The container watch reported the container's new start time at 23:48 UTC.
