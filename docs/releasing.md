@@ -16,6 +16,31 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## WSL Follow-up Consult Missed Its Finished Answer 2026-12-04
+
+The send sampler added on 2026-12-02 recorded the same failure while it happened. A Pro consult was a follow-up in an existing conversation. It was sent at 01:24:38 UTC with a 40-minute budget and ended with `send_timeout` at 02:04:58. A `pro browser recover` 8 seconds later returned the answer.
+
+**What the page showed**
+- By 01:30:10, about 5.5 minutes after the send, the answer was complete on the page:
+  - 2 user and 2 assistant messages, not generating;
+  - a 2561-character answer, with the request marker present;
+  - the last turn's state was `complete`.
+- The page stayed exactly like that, with the same answer hash, for the remaining 35 minutes. The tab was visible and focused throughout.
+- So prodex missed an answer the page was showing. ChatGPT was not slow.
+
+**Where prodex can miss it**
+- In the send loop, the poll keeps reading the page for the whole wait. Both the success check (`hasFreshChatGptAnswer`) and the partial salvage at the deadline (`hasPartialChatGptAnswer`) compare against the assistant count taken before typing.
+- With the page in this state, only a baseline of 2 or more fails both checks. How the baseline reached 2 in a conversation with one earlier answer is not established.
+- The page names each message by turn id, position and role. The finished page reads `0:0u 0:2a 1:0u 1:2a`.
+
+**Pattern**
+- Since 2026-12-02 the sampler has recorded 16 sends. This was the only follow-up into an existing conversation. All 15 new-chat sends returned normally.
+- The 2026-12-02 timeout below also ended in a two-turn conversation.
+
+**Instrumentation change**
+- For the first 90 s of each send, the time when prodex reads its baseline, the sampler now reads the tab every second.
+- It also logs each message's key position and the count of legacy role nodes.
+
 ## WSL Consult Timeout With a Finished Answer 2026-12-02
 
 A Pro consult on the WSL container was sent at 03:17:59 UTC with a 50-minute budget and ended with `send_timeout` at 04:08:08. The prompt had reached the server, because the blocker carries the conversation address. A `pro browser recover` 9 seconds later returned the 7195-character answer with no warnings. The answer's reasoning label reads 5 min 58 s, so the answer was probably finished long before the deadline.
