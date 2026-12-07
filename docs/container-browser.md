@@ -414,6 +414,20 @@ swap. `PRODEX_RELAY_IDLE_MS` sets the wait in milliseconds; `0` keeps the
 server running. Helpers that do not reload themselves (see above) keep their
 server until their session restarts.
 
+The optional native Rust relay replaces the host-side Node helper while keeping
+the same MCP behavior. Measured on WSL, 28 Node relays held 223 MB of private
+memory (about 8 MB each); a minimal Tokio relay held 0.6 MB. Enable it by running
+`npm run build:relay` in the checkout the client runs. Nothing builds it
+automatically. `PRODEX_RELAY_IMPL=auto` (the default) uses an available executable
+at `relay/target/release/prodex-relay` on Linux and macOS with `process.execve`
+(Node 22.15 or later); `js` keeps the JS relay and `rust` requires the native
+binary or reports why it is unavailable. Windows stays on JS. A rebuilt native
+binary is picked up at the next quiet request after it has settled for two
+seconds, with the same handshake handover as a script reload. The native relay
+watches only its own binary: a newer `scripts/container-client.mjs` reaches it at
+the next session start, and it keeps the Docker arguments the script computed
+when the session started.
+
 Register the same helper with your client using absolute executable and checkout
 paths. Keep Docker on that client's PATH:
 
