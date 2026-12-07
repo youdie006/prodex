@@ -61,7 +61,6 @@ On the user's go-ahead to merge and deploy both changes. Not an npm release: bot
   - The binary sits where that copy looks for it: `~/.local/share/prodex/relay/target/release/prodex-relay`.
   - Live through the installed copy: the process became `prodex-relay` (1.7 MB RSS), listed 20 tools, stopped its server after 5 s idle, answered `ping` while stopped and woke in 202 ms.
   - The 6 connected M3 relays (21.8 MB RSS in all) run the old script and keep it until their sessions restart.
-- MacBook M4 and the Mac mini have no container relay entries.
 
 ## WSL Follow-up Consult Missed Its Finished Answer 2026-12-04
 
