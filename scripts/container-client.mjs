@@ -448,6 +448,9 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
     // request starts it again.
     let parked = false;
     let parkTimer;
+    // Pings in flight: they and their answers are not activity, or a client
+    // that pings would keep its server running.
+    const pings = new Set();
 
     const toClient = message => parent.stdout.write(`${typeof message === "string" ? message : JSON.stringify(message)}\n`);
     const answerError = (id, text) => toClient({ jsonrpc: "2.0", id, error: { code: RELAY_ERROR, message: text } });
@@ -511,9 +514,9 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
     };
     const fromServer = own => line => {
       if (own !== child) return;
-      touch();
       const message = parseMessage(line);
       const response = message && "id" in message && !("method" in message);
+      if (!(response && pings.delete(JSON.stringify(message.id)))) touch();
       if (response && replayId !== undefined && message.id === replayId) {
         replayId = undefined;
         if (initializedLine) child.stdin.write(`${initializedLine}\n`);
@@ -537,6 +540,7 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       child = undefined;
       ready = false;
       replayId = undefined;
+      pings.clear();
       if (error) return finish(error);
       if (stopping === "input") return finish(undefined, wasReady ? code ?? 1 : 0);
       if (stopping) return finish(undefined, stopping === "SIGINT" ? 130 : 143);
@@ -615,9 +619,11 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       // Only on a request: the handover replays the handshake, so a reload on
       // the initialized notification would send it twice.
       if (request && reload && idle(rest) && reload.changed()) reloadWith(line);
+      const ping = request && message.method === "ping";
       // Answered here, so a client that pings keeps its server stopped.
-      if (parked && request && message.method === "ping") return toClient({ jsonrpc: "2.0", id: message.id, result: {} });
-      touch();
+      if (parked && ping) return toClient({ jsonrpc: "2.0", id: message.id, result: {} });
+      if (ping) pings.add(JSON.stringify(message.id));
+      else touch();
       if (ready) return send(line, request ? message.id : undefined);
       // A reply to a request from the server that went away has nowhere to go.
       if (message && !("method" in message)) return;

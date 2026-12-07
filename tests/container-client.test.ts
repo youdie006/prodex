@@ -932,6 +932,18 @@ describe("MCP relay stopping the container server while its client is idle", () 
     expect(parent.received().at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
   });
 
+  it("does not let pings keep the server running", async () => {
+    const { parent, children } = await connectedWith({ idleAfterMs: 40 });
+    for (const id of [11, 12, 13, 14]) {
+      await wait(15);
+      parent.send({ jsonrpc: "2.0", id, method: "ping" });
+      await settle();
+      children[0].answer({ jsonrpc: "2.0", id, result: {} });
+    }
+    await wait(20);
+    expect(children[0].stdin.writableEnded).toBe(true);
+  });
+
   it("keeps the server while a request is in flight", async () => {
     const { parent, children } = await connectedWith({ idleAfterMs: 30 });
     parent.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "pro_consult", arguments: { prompt: "x" } } });
