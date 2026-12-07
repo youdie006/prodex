@@ -61,6 +61,8 @@ export interface CreateMcpServerOptions {
   claimedBy?: string;
   /** False for a throwaway bridge that must not enter the machine-wide registry. */
   registerRoot?: boolean;
+  /** The connection's default session key; a fresh one per server when absent. */
+  defaultSessionKey?: string;
   /**
    * When provided, registers the pro_consult tool backed by this callback.
    * Wire it ONLY for the local stdio MCP server: the HTTP MCP surface is
@@ -122,7 +124,7 @@ function serverVersionNotice(): string | undefined {
 
 export function createServer(cwd = process.cwd(), options: CreateMcpServerOptions = {}): McpServer {
   const server = new McpServer({ name: "prodex", version: mcpPackageJson.version ?? "0.0.0" });
-  const mcpSessionKey = `mcp-${randomUUID()}`;
+  const mcpSessionKey = options.defaultSessionKey ?? `mcp-${randomUUID()}`;
   const handlers = createMcpToolHandlers({
     cwd,
     source: options.source,
@@ -452,12 +454,24 @@ export function createServer(cwd = process.cwd(), options: CreateMcpServerOption
   return server;
 }
 
+/**
+ * The default session key a container MCP relay passes to the server it
+ * starts (scripts/container-client.mjs). The relay stops its server while its
+ * client is idle and starts it again on the next request, and a per-server key
+ * would make "continue" lose the conversation each time.
+ */
+export function mcpSessionKeyFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const parsed = SessionKeySchema.safeParse(env.PRODEX_MCP_SESSION_KEY);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export async function runMcpServer(
   cwd = process.cwd(),
   options: CreateMcpServerOptions = {},
   stdio: { maxMessageBytes?: number } = {}
 ): Promise<void> {
-  const server = createServer(cwd, options);
+  const defaultSessionKey = options.defaultSessionKey ?? mcpSessionKeyFromEnv();
+  const server = createServer(cwd, { ...options, ...(defaultSessionKey !== undefined ? { defaultSessionKey } : {}) });
   const transport = new LimitedStdioServerTransport(process.stdin, process.stdout, stdio);
   // Set before connect, which chains its own close handler after this one.
   transport.onclose = () => {

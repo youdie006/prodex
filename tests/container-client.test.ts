@@ -23,6 +23,8 @@ import {
   runMcpRelay,
   scriptReloader,
   takeRelayHandover,
+  relayIdleMs,
+  relaySessionKey,
   copyViewerPassword,
   writeClipboard,
   explainUnavailable
@@ -104,6 +106,15 @@ describe("browser defaults for the MCP server in the container", () => {
     // A Pro mode only refines Pro.
     expect(buildMcpServerArgs(target, { PRODEX_DEFAULT_PRO_MODE: "확장" })).toEqual([
       ...base, "-e", "PRODEX_DEFAULT_PRO_MODE=확장", "-e", "PRODEX_DEFAULT_MODEL=Pro", "browser-2", ...server
+    ]);
+  });
+
+  it("passes the client's default session key so it outlives the server it starts", () => {
+    expect(buildMcpServerArgs(target, { PRODEX_RELAY_SESSION_KEY: "mcp-relay-1" })).toEqual([
+      ...base, "-e", "PRODEX_DEFAULT_MODEL=Pro", "-e", "PRODEX_MCP_SESSION_KEY=mcp-relay-1", "browser-2", ...server
+    ]);
+    expect(buildMcpServerArgs(target, { PRODEX_RELAY_SESSION_KEY: "not a key" })).toEqual([
+      ...base, "-e", "PRODEX_DEFAULT_MODEL=Pro", "browser-2", ...server
     ]);
   });
 
@@ -863,5 +874,130 @@ describe.skipIf(process.platform === "win32")("starting the client", () => {
     const result = spawnSync(process.execPath, [link, "help"], { encoding: "utf8" });
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/^Usage: node scripts\/container-client\.mjs/);
+  });
+});
+
+describe("MCP relay stopping the container server while its client is idle", () => {
+  const toolsList = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function connectedWith(options: Record<string, unknown>) {
+    const relay = startRelay(options);
+    relay.parent.send(initialize);
+    await settle();
+    relay.children[0].answer({ jsonrpc: "2.0", id: 1, result: serverInfo });
+    relay.parent.send(initialized);
+    await settle();
+    return relay;
+  }
+
+  async function parked(options: Record<string, unknown> = {}) {
+    const relay = await connectedWith({ idleAfterMs: 30, ...options });
+    await wait(60);
+    expect(relay.children[0].stdin.writableEnded).toBe(true);
+    // The server exits when its input closes.
+    relay.children[0].exit(0);
+    await settle();
+    return relay;
+  }
+
+  it("closes the server's input after a quiet spell and does not reconnect", async () => {
+    const { parent, spawn } = await parked();
+    await wait(40);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(parent.received()).toEqual([{ jsonrpc: "2.0", id: 1, result: serverInfo }]);
+  });
+
+  it("starts the server again for the next request and replays the handshake first", async () => {
+    const { parent, children, spawn } = await parked();
+    parent.send(toolsList(5));
+    await settle();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const [replay] = children[1].received();
+    expect(replay).toMatchObject({ method: "initialize", params: initialize.params });
+    expect(replay.id).not.toBe(1);
+    children[1].answer({ jsonrpc: "2.0", id: replay.id, result: serverInfo });
+    await settle();
+    expect(children[1].received().slice(1)).toEqual([initialized, toolsList(5)]);
+    children[1].answer({ jsonrpc: "2.0", id: 5, result: { tools: [] } });
+    await settle();
+    expect(parent.received().at(-1)).toEqual({ jsonrpc: "2.0", id: 5, result: { tools: [] } });
+  });
+
+  it("answers a ping itself while the server is stopped", async () => {
+    const { parent, spawn } = await parked();
+    parent.send({ jsonrpc: "2.0", id: 7, method: "ping" });
+    await settle();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(parent.received().at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
+  });
+
+  it("does not let pings keep the server running", async () => {
+    const { parent, children } = await connectedWith({ idleAfterMs: 40 });
+    for (const id of [11, 12, 13, 14]) {
+      await wait(15);
+      parent.send({ jsonrpc: "2.0", id, method: "ping" });
+      await settle();
+      children[0].answer({ jsonrpc: "2.0", id, result: {} });
+    }
+    await wait(20);
+    expect(children[0].stdin.writableEnded).toBe(true);
+  });
+
+  it("keeps the server while a request is in flight", async () => {
+    const { parent, children } = await connectedWith({ idleAfterMs: 30 });
+    parent.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "pro_consult", arguments: { prompt: "x" } } });
+    await wait(60);
+    expect(children[0].stdin.writableEnded).toBe(false);
+    children[0].answer({ jsonrpc: "2.0", id: 2, result: { content: [] } });
+    await wait(60);
+    expect(children[0].stdin.writableEnded).toBe(true);
+  });
+
+  it("stops a server that ignores its closed input", async () => {
+    const { children } = await connectedWith({ idleAfterMs: 30, parkGraceMs: 20 });
+    await wait(80);
+    expect(children[0].kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("ends cleanly when the client leaves while the server is stopped", async () => {
+    const { parent, spawn, running } = await parked();
+    parent.stdin.end();
+    await expect(running).resolves.toBe(0);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads a changed script on the next request while the server is stopped", async () => {
+    const reload = { changed: vi.fn(() => false), exec: vi.fn((_handover: string) => {}) };
+    const { parent } = await parked({ reload });
+    reload.changed.mockReturnValue(true);
+    parent.send(toolsList(5));
+    await settle();
+    expect(reload.exec).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(reload.exec.mock.calls[0][0]).line).toBe(JSON.stringify(toolsList(5)));
+  });
+
+  it("is off unless asked for", async () => {
+    const { children } = await connectedWith({});
+    await wait(60);
+    expect(children[0].stdin.writableEnded).toBe(false);
+  });
+});
+
+describe("MCP relay defaults", () => {
+  it("stops an idle server after ten minutes unless PRODEX_RELAY_IDLE_MS says otherwise", () => {
+    expect(relayIdleMs({})).toBe(600_000);
+    expect(relayIdleMs({ PRODEX_RELAY_IDLE_MS: "120000" })).toBe(120_000);
+    expect(relayIdleMs({ PRODEX_RELAY_IDLE_MS: "0" })).toBe(0);
+    expect(relayIdleMs({ PRODEX_RELAY_IDLE_MS: "soon" })).toBe(600_000);
+  });
+
+  it("makes one session key per client and keeps it in the client's environment", () => {
+    const env: Record<string, string> = {};
+    const key = relaySessionKey(env);
+    expect(key).toMatch(/^mcp-[0-9a-f-]{36}$/);
+    expect(env.PRODEX_RELAY_SESSION_KEY).toBe(key);
+    expect(relaySessionKey(env)).toBe(key);
+    expect(relaySessionKey({ PRODEX_RELAY_SESSION_KEY: "not a key" })).toMatch(/^mcp-/);
   });
 });

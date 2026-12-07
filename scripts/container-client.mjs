@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback, spawn as nodeSpawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -114,8 +115,38 @@ export function buildMcpServerArgs(target, env = process.env) {
   };
   const pass = BROWSER_DEFAULTS.filter(value).flatMap(key => ["-e", `${key}=${value(key)}`]);
   const selects = value("PRODEX_DEFAULT_MODEL") !== undefined || value("PRODEX_DEFAULT_EFFORT") !== undefined;
+  const key = env[RELAY_SESSION_KEY_ENV];
+  const session = typeof key === "string" && SESSION_KEY.test(key) ? ["-e", `PRODEX_MCP_SESSION_KEY=${key}`] : [];
   return buildDockerExecArgs(target, ["node", "/app/dist/cli.js", "mcp", "--cwd", BRIDGE_CWD],
-    selects ? pass : [...pass, "-e", "PRODEX_DEFAULT_MODEL=Pro"]);
+    [...(selects ? pass : [...pass, "-e", "PRODEX_DEFAULT_MODEL=Pro"]), ...session]);
+}
+
+export const RELAY_SESSION_KEY_ENV = "PRODEX_RELAY_SESSION_KEY";
+// The server's own rule for a session key (src/schema.ts SessionKeySchema).
+const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+
+// One default session key for the life of this client. The server takes it as
+// the connection's default key, so a server stopped while idle, or replaced by
+// a container swap, still continues the same conversations. It is kept in this
+// process's environment, which a script reload passes on.
+export function relaySessionKey(env = process.env) {
+  const current = env[RELAY_SESSION_KEY_ENV];
+  if (typeof current === "string" && SESSION_KEY.test(current)) return current;
+  env[RELAY_SESSION_KEY_ENV] = `mcp-${randomUUID()}`;
+  return env[RELAY_SESSION_KEY_ENV];
+}
+
+const RELAY_IDLE_MS = 10 * 60_000;
+
+// How long a client may stay quiet before its server in the container is
+// stopped. Every open Claude or Codex session kept one Node process there for
+// as long as it stayed open (27 of them, about 1.2 GB, on 2026-12-07) against
+// the container's 4 GiB limit. 0 keeps the server running.
+export function relayIdleMs(env = process.env) {
+  const raw = env.PRODEX_RELAY_IDLE_MS?.trim();
+  if (!raw) return RELAY_IDLE_MS;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : RELAY_IDLE_MS;
 }
 
 function oneShotExecBody(target, expression) {
@@ -391,7 +422,7 @@ export function takeRelayHandover(env = process.env) {
 // idle, and a relay started with that `handover` resumes like a reconnect.
 export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDelaysMs = [250, 500, 1000, 2000, 5000],
   queueTimeoutMs = 60000, log = line => parent.stderr?.write(`${line}\n`), explainAway = async () => undefined,
-  reload, handover } = {}) {
+  reload, handover, idleAfterMs = 0, parkGraceMs = 5000 } = {}) {
   if (parent.stdin.isTTY === true) return runStreaming(args, { parent, spawn, closeInputStopsChild: true });
   return new Promise((resolve, reject) => {
     const ended = new WeakSet();
@@ -413,6 +444,13 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
     let stopTimer;
     let explaining;
     let loggedReason;
+    // Parked: the server was stopped while the client was idle; the next
+    // request starts it again.
+    let parked = false;
+    let parkTimer;
+    // Pings in flight: they and their answers are not activity, or a client
+    // that pings would keep its server running.
+    const pings = new Set();
 
     const toClient = message => parent.stdout.write(`${typeof message === "string" ? message : JSON.stringify(message)}\n`);
     const answerError = (id, text) => toClient({ jsonrpc: "2.0", id, error: { code: RELAY_ERROR, message: text } });
@@ -452,6 +490,7 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
         clearTimeout(entry.timer);
         send(entry.line, entry.id);
       }
+      touch();
     };
     const finish = (error, code) => {
       if (settled) return;
@@ -459,6 +498,7 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       clearTimeout(retryTimer);
       clearTimeout(inputTimer);
       clearTimeout(stopTimer);
+      clearTimeout(parkTimer);
       for (const entry of held) clearTimeout(entry.timer);
       parent.removeListener("SIGINT", onSigint);
       parent.removeListener("SIGTERM", onSigterm);
@@ -476,6 +516,7 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       if (own !== child) return;
       const message = parseMessage(line);
       const response = message && "id" in message && !("method" in message);
+      if (!(response && pings.delete(JSON.stringify(message.id)))) touch();
       if (response && replayId !== undefined && message.id === replayId) {
         replayId = undefined;
         if (initializedLine) child.stdin.write(`${initializedLine}\n`);
@@ -499,9 +540,11 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       child = undefined;
       ready = false;
       replayId = undefined;
+      pings.clear();
       if (error) return finish(error);
       if (stopping === "input") return finish(undefined, wasReady ? code ?? 1 : 0);
       if (stopping) return finish(undefined, stopping === "SIGINT" ? 130 : 143);
+      if (parked) return;
       for (const id of pending.values()) {
         if (id === initializeId && !initializeAnswered) hold(initializeLine, id, { first: true });
         else answerError(id, LOST_IN_FLIGHT);
@@ -535,8 +578,25 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
     }
     // Idle: nothing in flight or held, nothing read past this line (it would
     // be lost with this process image) and nothing still queued for the client.
-    const idle = rest => ready && rest === "" && replayId === undefined && pending.size === 0 && held.length === 0 &&
-      initializeAnswered && initializedLine !== undefined && !stopping && !(parent.stdout.writableLength > 0);
+    const idle = rest => (ready || (parked && !child)) && rest === "" && replayId === undefined && pending.size === 0 &&
+      held.length === 0 && initializeAnswered && initializedLine !== undefined && !stopping && !(parent.stdout.writableLength > 0);
+    function touch() {
+      if (!idleAfterMs || stopping || parked) return;
+      clearTimeout(parkTimer);
+      parkTimer = setTimeout(() => (ready && idle("") ? park() : touch()), idleAfterMs);
+      parkTimer.unref?.();
+    }
+    // The server exits when its input closes, which frees its memory in the
+    // container; one that does not is stopped.
+    function park() {
+      const own = child;
+      parked = true;
+      ready = false;
+      log("prodex container-client: idle; stopped this client's server in the browser container until the next request.");
+      own.stdin.end();
+      const timer = setTimeout(() => { if (!ended.has(own)) own.kill("SIGTERM"); }, parkGraceMs);
+      timer.unref?.();
+    }
     const reloadWith = line => {
       const passed = JSON.stringify({ initialize: initializeLine, initialized: initializedLine, line });
       if (Buffer.byteLength(passed) > MAX_HANDOVER_BYTES) return;
@@ -559,10 +619,19 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       // Only on a request: the handover replays the handshake, so a reload on
       // the initialized notification would send it twice.
       if (request && reload && idle(rest) && reload.changed()) reloadWith(line);
+      const ping = request && message.method === "ping";
+      // Answered here, so a client that pings keeps its server stopped.
+      if (parked && ping) return toClient({ jsonrpc: "2.0", id: message.id, result: {} });
+      if (ping) pings.add(JSON.stringify(message.id));
+      else touch();
       if (ready) return send(line, request ? message.id : undefined);
       // A reply to a request from the server that went away has nowhere to go.
       if (message && !("method" in message)) return;
       hold(line, request ? message.id : undefined);
+      if (parked) {
+        parked = false;
+        start();
+      }
     });
     const onInputEnd = () => {
       stopping = "input";
@@ -786,13 +855,15 @@ export async function runClient(argv = process.argv.slice(2)) {
   const target = freezeTarget(parsed, activeContext);
   if (parsed.command === "mcp" && handover) {
     // A reload of a connected relay: the relay itself waits for the container.
+    relaySessionKey();
     return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target), handover,
-      reload: scriptReloader(fileURLToPath(import.meta.url)) });
+      reload: scriptReloader(fileURLToPath(import.meta.url)), idleAfterMs: relayIdleMs() });
   }
   const inspect = await inspectContainer(target);
   if (parsed.command === "mcp") {
+    relaySessionKey();
     return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target),
-      reload: scriptReloader(fileURLToPath(import.meta.url)) });
+      reload: scriptReloader(fileURLToPath(import.meta.url)), idleAfterMs: relayIdleMs() });
   }
   if (parsed.command === "pro") {
     return runStreaming(buildDockerExecArgs(target, proArgs));

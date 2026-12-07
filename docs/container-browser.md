@@ -401,6 +401,19 @@ the new helper replays the handshake to a fresh `docker exec`, sends
 `PRODEX_RELAY_NO_RELOAD=1` to keep the running helper. Helpers started before
 this change need one `/mcp` reconnect or a session restart to get it.
 
+Each connected `mcp` helper has its own Node server in the container, and an
+agent session can stay open for weeks. To keep idle sessions from holding
+memory against the container's limit, the helper stops its server when the
+client has had no request in flight for 10 minutes, by closing the server's
+input. The next request starts a server again, replays the handshake and then
+passes the request on, which adds a second or two to that request. While the
+server is stopped the helper answers `ping` itself. The helper gives the
+server one default session key for the client's whole session, so `continue`
+and `continue_thread` keep their conversation across a stop or a container
+swap. `PRODEX_RELAY_IDLE_MS` sets the wait in milliseconds; `0` keeps the
+server running. Helpers that do not reload themselves (see above) keep their
+server until their session restarts.
+
 Register the same helper with your client using absolute executable and checkout
 paths. Keep Docker on that client's PATH:
 

@@ -17,7 +17,7 @@ vi.mock("../src/chatgpt-browser.js", async (importOriginal) => {
   };
 });
 
-const { createServer } = await import("../src/mcp.js");
+const { createServer, mcpSessionKeyFromEnv } = await import("../src/mcp.js");
 const { performBrowserConsultForMcp, performBrowserRecoverForMcp } = await import("../src/cli-pro.js");
 const { ChatGptBrowserBlockerError } = await import("../src/chatgpt-browser.js");
 const { reserveFollowup } = await import("../src/followup-budget.js");
@@ -264,6 +264,21 @@ describe("pro_consult MCP tool registration", () => {
     await client.close();
 
     expect(seen?.aborted).toBe(true);
+  });
+
+  it("uses the default session key its relay passed, so it outlives a server restart", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "prodex-mcp-consult-"));
+    const browserConsult = vi.fn(async () => ({}));
+    const client = await connectClient(createServer(cwd, { browserConsult, defaultSessionKey: "mcp-relay-1" }));
+    await client.callTool({ name: "pro_consult", arguments: { prompt: "question" } });
+    await client.close();
+    expect(browserConsult).toHaveBeenCalledWith(expect.objectContaining({ session_key: "mcp-relay-1" }), undefined, expect.any(AbortSignal));
+  });
+
+  it("takes that key only when it is a session key", () => {
+    expect(mcpSessionKeyFromEnv({ PRODEX_MCP_SESSION_KEY: "mcp-relay-1" })).toBe("mcp-relay-1");
+    expect(mcpSessionKeyFromEnv({ PRODEX_MCP_SESSION_KEY: "not a key" })).toBeUndefined();
+    expect(mcpSessionKeyFromEnv({})).toBeUndefined();
   });
 
   it("validates explicit MCP session keys", async () => {
