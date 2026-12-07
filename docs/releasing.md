@@ -16,6 +16,53 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## Container MCP Idle Stop and Native Relay Deploy 2026-12-07
+
+On the user's go-ahead to merge and deploy both changes. Not an npm release: both live on `container/redesign-patches` only.
+
+**The changes**
+- Container PR #136 (`fix/mcp-relay-idle-park`, `6ace3e2`, merge `60db711`). The host relay stops its server in the browser container after 10 minutes with no request in flight, answers `ping` itself while stopped, and starts the server again on the next request. It also passes one default session key (`PRODEX_MCP_SESSION_KEY`) for the client's whole session.
+  - Measured before it on WSL: 27 container MCP servers used about 1.2 GB of resident memory, against the container's 4 GiB limit.
+  - CI passed all 7 checks.
+- Container PR #137 (`feat/rust-mcp-relay`, `b4c76fd`, merge `6ab8cf6`). An optional native Rust relay (`relay/`) replaces the host-side Node relay when `relay/target/release/prodex-relay` is built next to the script.
+  - Measured on WSL: 28 Node relays held 223 MB of private memory, about 8 MB each.
+  - CI passed all 7 checks. The 46 JS/Rust parity tests ran and passed on Linux and macOS, and were skipped on Windows as intended.
+  - The tree at `6ab8cf6` is identical to the tested head `b4c76fd`.
+
+**Checked before deploying**
+- An old relay reloading into the new script, live on WSL against the browser container:
+  - A relay running the `ea04b0f` script (19.1 MB PSS) had its script replaced.
+  - At the next request it reloaded, ran the native relay with the session handed over, and listed the same 20 tools.
+  - `notifications/tools/list_changed` was sent and no request failed. The process became `prodex-relay` at 0.8 MB PSS.
+- A test that passed `PRODEX_RELAY_IMPL` as an empty string made the reloaded relay exit with "PRODEX_RELAY_IMPL must be js, rust, or auto."
+  - No client config sets that variable.
+
+**Container swaps to `6ab8cf6` (send lock free before each, no thread errors after)**
+- WSL: image `1d77a106525c`, started 04:42:45 UTC. Healthy, 4 GiB memory limit, using 353 processes and 1.9 GiB. 26 relays reconnected on their own.
+  - The WSL build worktree had been missing 14 tracked files since it was created on 2026-10-29. Three of them reach the image: `containers/browser/LICENSE.playwright`, `scripts/make-banner.mjs` and `scripts/ui-watchdog.mjs`. Earlier WSL images lacked them.
+  - The files were restored from the commit before this build, so this image has them.
+- M3 (colima `prodex-check`): image `ee87e95cbe61`, started 04:43:08 UTC. Healthy, using 184 processes and 1.15 GiB. 7 relays reconnected. The M3 checkout `~/.local/share/prodex-maint/container-src` is at `6ab8cf6`.
+- Both built `dist/mcp.js` files read `PRODEX_MCP_SESSION_KEY`. `status` reported both containers ready, with no blocker.
+- `pro browser check` from a temporary directory: `chatgpt: ok logged_in=true composer=true`, `model_hints: 6 Pro`.
+- `pro browser smoke` on both: `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
+- Both shared tabs were returned to `https://chatgpt.com/`.
+
+**Host relays**
+- WSL, 04:47 UTC:
+  - The native binary built from `6ab8cf6` (`cargo build --release --locked --offline`, sha256 `704dcca483a91144...`) was placed at `relay/target/release/prodex-relay` in the pinned checkout `~/.local/share/prodex-maint/container-src`.
+  - The checkout then moved from `ea04b0f` to `6ab8cf6` (script sha256 `7697b6e648ec5fb3...`).
+  - At 04:49 UTC all 26 relays were still Node, 222.8 MB PSS in all.
+    - Seven were started after `ea04b0f` (2026-12-02 onward). They reload into the native relay at their next quiet request.
+    - The other 19 started between 2026-11-01 and 2026-11-28, before the self-reload change. They keep the old code until their sessions restart.
+- M3, 04:48 UTC:
+  - The binary was built there (`cargo build --release --locked`, arm64, sha256 `b49756df94a00c38...`).
+  - The configs run the installed copy `~/.local/share/prodex/container-installed-8d7a094-wP3RK2/container-client.mjs`, which was still `d1ec949`'s, from before the self-reload change.
+  - That copy was replaced with `6ab8cf6`'s; the old file is kept as `container-client.mjs.d1ec949.bak`.
+  - The binary sits where that copy looks for it: `~/.local/share/prodex/relay/target/release/prodex-relay`.
+  - Live through the installed copy: the process became `prodex-relay` (1.7 MB RSS), listed 20 tools, stopped its server after 5 s idle, answered `ping` while stopped and woke in 202 ms.
+  - The 6 connected M3 relays (21.8 MB RSS in all) run the old script and keep it until their sessions restart.
+- MacBook M4 and the Mac mini have no container relay entries.
+
 ## WSL Follow-up Consult Missed Its Finished Answer 2026-12-04
 
 The send sampler added on 2026-12-02 recorded the same failure while it happened. A Pro consult was a follow-up in an existing conversation. It was sent at 01:24:38 UTC with a 40-minute budget and ended with `send_timeout` at 02:04:58. A `pro browser recover` 8 seconds later returned the answer.
