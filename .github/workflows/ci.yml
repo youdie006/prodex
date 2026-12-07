@@ -92,6 +92,14 @@ jobs:
         id: build
         run: npm run build
 
+      - name: Build native MCP relay
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: cargo build --release --locked --manifest-path relay/Cargo.toml
+
+      - name: Test native MCP relay
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: cargo test --locked --manifest-path relay/Cargo.toml
+
       - name: Run release metadata check
         run: npm run release:check -- --metadata-only
 

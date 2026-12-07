@@ -1,6 +1,6 @@
 import { spawn as spawnProcess, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rename, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -25,12 +25,92 @@ import {
   takeRelayHandover,
   relayIdleMs,
   relaySessionKey,
+  nativeRelayPath,
+  selectRelayImpl,
+  parseRelayArgs,
+  runClient,
   copyViewerPassword,
   writeClipboard,
   explainUnavailable
 } from "../scripts/container-client.mjs";
 
 const target = { context: "lab", container: "browser-2" };
+
+describe("native MCP relay selection", () => {
+  const available = { env: {}, platform: "linux", stdinTty: false, execve: () => {}, binary: "/checkout/relay/target/release/prodex-relay",
+    stat: () => ({ isFile: () => true }), access: () => {} };
+
+  it("finds the binary beside the script's real checkout", () => {
+    expect(nativeRelayPath("/link/scripts/container-client.mjs", () => "/real/scripts/container-client.mjs"))
+      .toBe(path.join("/real", "relay", "target", "release", "prodex-relay"));
+  });
+
+  it.skipIf(process.platform === "win32")("checks real executable permissions and follows the script's checkout symlink", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "prodex-native-selection-"));
+    const script = path.join(dir, "checkout", "scripts", "container-client.mjs");
+    const link = path.join(dir, "client.mjs");
+    await mkdir(path.dirname(script), { recursive: true });
+    await writeFile(script, "// checkout script\n");
+    await symlink(script, link);
+    const binary = nativeRelayPath(link);
+    expect(binary).toBe(path.join(dir, "checkout", "relay", "target", "release", "prodex-relay"));
+    const options = { env: {}, platform: "linux", stdinTty: false, execve: () => {}, binary };
+    expect(selectRelayImpl(options)).toBe("js");
+    await mkdir(path.dirname(binary), { recursive: true });
+    await writeFile(binary, "#!/bin/sh\nexit 0\n", { mode: 0o600 });
+    expect(selectRelayImpl(options)).toBe("js");
+    await chmod(binary, 0o700);
+    expect(selectRelayImpl(options)).toBe("rust");
+    expect(selectRelayImpl({ ...options, binary: path.dirname(binary) })).toBe("js");
+  });
+
+  it("selects an available executable on Linux and macOS and honors js", () => {
+    expect(selectRelayImpl(available)).toBe("rust");
+    expect(selectRelayImpl({ ...available, platform: "darwin" })).toBe("rust");
+    expect(selectRelayImpl({ ...available, env: { PRODEX_RELAY_IMPL: "rust" } })).toBe("rust");
+    expect(selectRelayImpl({ ...available, env: { PRODEX_RELAY_IMPL: "js" } })).toBe("js");
+  });
+
+  it("falls back silently in auto and explains unavailable forced Rust", () => {
+    for (const missing of [
+      { platform: "win32" }, { stdinTty: true }, { execve: null },
+      { stat: () => { throw new Error("ENOENT"); } }, { stat: () => ({ isFile: () => false }) },
+      { access: () => { throw new Error("EACCES"); } }
+    ]) {
+      expect(selectRelayImpl({ ...available, ...missing })).toBe("js");
+      expect(() => selectRelayImpl({ ...available, ...missing, env: { PRODEX_RELAY_IMPL: "rust" } }))
+        .toThrow(/native relay.*unavailable/i);
+    }
+    expect(() => selectRelayImpl({ ...available, env: { PRODEX_RELAY_IMPL: "invalid" } })).toThrow(/PRODEX_RELAY_IMPL/);
+  });
+
+  it("accepts the hidden relay CLI without interpreting Docker's arguments", () => {
+    expect(parseClientArgs(["relay", "--idle-ms", "0", "--", "--context", "lab", "exec"])).toMatchObject({
+      command: "relay", rest: ["--idle-ms", "0", "--", "--context", "lab", "exec"]
+    });
+    expect(parseRelayArgs(["--idle-ms", "20", "--park-grace-ms", "30", "--queue-timeout-ms", "40", "--retry-ms", "1,2,3", "--", "exec", "-i", "browser"]))
+      .toEqual({ args: ["exec", "-i", "browser"], options: { idleAfterMs: 20, parkGraceMs: 30, queueTimeoutMs: 40, retryDelaysMs: [1, 2, 3] } });
+    expect(parseRelayArgs(["--", "exec"])).toEqual({ args: ["exec"], options: {} });
+    for (const args of [["exec"], ["--idle-ms", "-1", "--"], ["--retry-ms", "", "--"], ["--unknown", "1", "--"]]) {
+      expect(() => parseRelayArgs(args)).toThrow();
+    }
+    expect(parseClientArgs(["--context", "lab", "explain-unavailable"])).toMatchObject({ command: "explain-unavailable" });
+  });
+
+  it("explains missing Docker and exits zero even before the active context can be read", async () => {
+    vi.stubEnv("PATH", "");
+    vi.stubEnv("DOCKER_HOST", "");
+    vi.stubEnv("DOCKER_CONTEXT", "");
+    const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      await expect(runClient(["explain-unavailable"])).resolves.toBe(0);
+      expect(output.mock.calls.map(([line]) => String(line)).join("")).toMatch(/docker command is not on this process's PATH/);
+    } finally {
+      output.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe("container client arguments", () => {
   it("selects an explicit Docker context and container without shell interpolation", () => {

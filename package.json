@@ -47,6 +47,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:relay": "cargo build --release --manifest-path relay/Cargo.toml",
     "postbuild": "node scripts/postbuild.mjs",
     "dev": "tsx src/cli.ts",
     "release:check": "node scripts/release-check.mjs",

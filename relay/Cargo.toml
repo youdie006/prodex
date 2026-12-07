@@ -1,0 +1,17 @@
+[package]
+name = "prodex-relay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "io-util", "io-std", "process", "time", "macros", "net", "signal"] }
+serde_json = { version = "1", features = ["raw_value"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

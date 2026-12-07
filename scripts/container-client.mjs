@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback, spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -74,9 +74,9 @@ export function parseClientArgs(argv) {
     }
   }
   const command = argv[index++] ?? "help";
-  if (!["status", "mcp", "pro", "viewer", "help"].includes(command)) throw new Error(`Unknown command: ${command}.`);
+  if (!["status", "mcp", "pro", "viewer", "help", "relay", "explain-unavailable"].includes(command)) throw new Error(`Unknown command: ${command}.`);
   const rest = argv.slice(index);
-  if (command === "pro") return { context, container, command, rest };
+  if (command === "pro" || command === "relay") return { context, container, command, rest };
   if (command !== "viewer" && rest.length) throw new Error(`${command} does not accept arguments.`);
   if (command !== "viewer") return { context, container, command, rest: [] };
   let forwardedPort;
@@ -147,6 +147,73 @@ export function relayIdleMs(env = process.env) {
   if (!raw) return RELAY_IDLE_MS;
   const value = Number(raw);
   return Number.isInteger(value) && value >= 0 ? value : RELAY_IDLE_MS;
+}
+
+// A local build is the opt-in; installed npm packages do not carry the crate.
+export function nativeRelayPath(script = fileURLToPath(import.meta.url), realpath = realpathSync) {
+  return path.join(path.dirname(path.dirname(realpath(script))), "relay", "target", "release", "prodex-relay");
+}
+
+export function selectRelayImpl({ env = process.env, platform = process.platform, stdinTty = process.stdin.isTTY,
+  execve = process.execve, binary = nativeRelayPath(), stat = statSync, access = accessSync } = {}) {
+  const implementation = env.PRODEX_RELAY_IMPL ?? "auto";
+  if (!["js", "rust", "auto"].includes(implementation)) throw new Error("PRODEX_RELAY_IMPL must be js, rust, or auto.");
+  if (implementation === "js") return "js";
+  let reason;
+  if (platform !== "linux" && platform !== "darwin") reason = "only Linux and macOS support the native relay";
+  else if (stdinTty === true) reason = "stdin is a TTY";
+  else if (typeof execve !== "function") reason = "this Node version does not provide process.execve";
+  else {
+    try {
+      if (!stat(binary).isFile()) reason = "the binary is not a regular file";
+      else access(binary, fsConstants.X_OK);
+    } catch { reason = "the binary is missing or not executable"; }
+  }
+  if (!reason) return "rust";
+  if (implementation === "rust") throw new Error(`Native relay unavailable (${reason}): ${binary}. Run npm run build:relay in this checkout, or set PRODEX_RELAY_IMPL=js.`);
+  return "js";
+}
+
+export function parseRelayArgs(argv) {
+  const delimiter = argv.indexOf("--");
+  if (delimiter < 0) throw new Error("relay requires -- before the Docker arguments.");
+  const options = {};
+  const flags = { "--idle-ms": "idleAfterMs", "--park-grace-ms": "parkGraceMs", "--queue-timeout-ms": "queueTimeoutMs", "--retry-ms": "retryDelaysMs" };
+  const integer = value => {
+    if (!/^[0-9]+$/.test(value ?? "") || !Number.isSafeInteger(Number(value))) throw new Error("Relay delays must be nonnegative integers.");
+    return Number(value);
+  };
+  for (let index = 0; index < delimiter; index += 2) {
+    const flag = argv[index];
+    const key = flags[flag];
+    if (!key || index + 1 >= delimiter) throw new Error(`Invalid relay option: ${flag}.`);
+    options[key] = flag === "--retry-ms" ? argv[index + 1].split(",").map(integer) : integer(argv[index + 1]);
+  }
+  return { args: argv.slice(delimiter + 1), options };
+}
+
+async function explainRelayUnavailable() {
+  try {
+    const argv = JSON.parse(process.env.PRODEX_RELAY_EXPLAIN ?? "null");
+    if (!Array.isArray(argv) || !argv.length || !argv.every(value => typeof value === "string")) return undefined;
+    return (await execFile(argv[0], argv.slice(1), { timeout: 12000, maxBuffer: 1024 * 1024 })).stdout.trim();
+  } catch { return undefined; }
+}
+
+function runSelectedMcpRelay(target, handover) {
+  relaySessionKey();
+  const args = buildMcpServerArgs(target);
+  const script = realpathSync(fileURLToPath(import.meta.url));
+  const binary = nativeRelayPath(script);
+  if (selectRelayImpl({ binary }) === "rust") {
+    const explain = [process.execPath, script, ...contextArgs(target), "--container", target.container, "explain-unavailable"];
+    const env = { ...process.env, PRODEX_RELAY_EXPLAIN: JSON.stringify(explain),
+      ...(handover ? { [RELAY_HANDOVER_ENV]: JSON.stringify(handover) } : {}) };
+    process.stderr.write(`prodex container-client: running the native relay (${binary}).\n`);
+    process.execve(binary, [binary, "--idle-ms", String(relayIdleMs()), "--", ...args], env);
+  }
+  return runMcpRelay(args, { explainAway: () => explainUnavailable(target), handover,
+    reload: scriptReloader(script), idleAfterMs: relayIdleMs() });
 }
 
 function oneShotExecBody(target, expression) {
@@ -504,6 +571,9 @@ export function runMcpRelay(args, { parent = process, spawn = nodeSpawn, retryDe
       parent.removeListener("SIGTERM", onSigterm);
       parent.stdin.removeListener("data", onInput);
       parent.stdin.removeListener("end", onInputEnd);
+      // Stop reading: an input the client still holds open kept this process
+      // running after SIGTERM or SIGINT had already stopped its server.
+      parent.stdin.pause?.();
       if (error) reject(error);
       else resolve(code);
     };
@@ -840,6 +910,11 @@ export async function runClient(argv = process.argv.slice(2)) {
   // Out of the environment before anything starts a child process.
   const handover = takeRelayHandover();
   const parsed = parseClientArgs(argv);
+  if (parsed.command === "relay") {
+    const { args, options } = parseRelayArgs(parsed.rest);
+    return runMcpRelay(args, { ...options, handover, explainAway: explainRelayUnavailable,
+      reload: scriptReloader(realpathSync(fileURLToPath(import.meta.url))) });
+  }
   if (parsed.command === "help") {
     process.stdout.write("Usage: node scripts/container-client.mjs [--context NAME] [--container NAME] status|mcp|pro|viewer|help\n" +
       "  pro [native ask flags] [-- prompt]    Container-relative --file/--attach paths only; use --stdin for authorized host text.\n" +
@@ -850,20 +925,30 @@ export async function runClient(argv = process.argv.slice(2)) {
   if (parsed.copyPassword && (process.stdin.isTTY !== true || process.stdout.isTTY !== true)) {
     throw new Error("viewer --copy-password requires a real stdin and stdout TTY.");
   }
-  const activeContext = parsed.context || (process.env.DOCKER_HOST && !process.env.DOCKER_CONTEXT)
-    ? undefined : await docker({ context: undefined }, ["context", "show"]);
-  const target = freezeTarget(parsed, activeContext);
+  let activeContext;
+  let contextUnavailable = false;
+  if (!parsed.context && !(process.env.DOCKER_HOST && !process.env.DOCKER_CONTEXT)) {
+    try { activeContext = await docker({ context: undefined }, ["context", "show"]); }
+    catch (error) {
+      if (parsed.command !== "explain-unavailable") throw error;
+      contextUnavailable = true;
+    }
+  }
+  // When even context discovery fails, let the explanation inspect Docker's
+  // implicit current target so it can still report a missing command or engine.
+  const target = contextUnavailable ? { context: undefined, contextLabel: "current context", container: parsed.container }
+    : freezeTarget(parsed, activeContext);
+  if (parsed.command === "explain-unavailable") {
+    process.stdout.write(`${await explainUnavailable(target) ?? ""}\n`);
+    return 0;
+  }
   if (parsed.command === "mcp" && handover) {
     // A reload of a connected relay: the relay itself waits for the container.
-    relaySessionKey();
-    return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target), handover,
-      reload: scriptReloader(fileURLToPath(import.meta.url)), idleAfterMs: relayIdleMs() });
+    return runSelectedMcpRelay(target, handover);
   }
   const inspect = await inspectContainer(target);
   if (parsed.command === "mcp") {
-    relaySessionKey();
-    return runMcpRelay(buildMcpServerArgs(target), { explainAway: () => explainUnavailable(target),
-      reload: scriptReloader(fileURLToPath(import.meta.url)), idleAfterMs: relayIdleMs() });
+    return runSelectedMcpRelay(target);
   }
   if (parsed.command === "pro") {
     return runStreaming(buildDockerExecArgs(target, proArgs));
