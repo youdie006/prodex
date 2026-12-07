@@ -16,6 +16,30 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## WSL Follow-up Consult Missed Its Finished Answer Again 2026-12-07
+
+A third timeout of the 2026-12-04 shape, after the cause was confirmed.
+
+**Confirmed cause (2026-12-04 03:07 UTC, not recorded here before)**
+- The 2026-12-04 conversation was reloaded and its message keys were read every 250 ms. It had three turns.
+- Before the send, both earlier turns rendered, so the baseline assistant count was 2.
+- After submit, ChatGPT unmounted the oldest turn. The page showed one assistant message while generating and two once done, never more than the baseline.
+- `hasFreshChatGptAnswer` and `hasPartialChatGptAnswer` compare that count with the baseline, so neither fires. `recover` has no baseline, which is why it returns the answer at once.
+- Short test conversations with one earlier turn never reproduce it.
+
+**This occurrence**
+- A Pro follow-up was sent at 18:07:17 UTC with a 60-minute budget. It ended with `send_timeout` at 19:08:09, holding the browser send lock for the whole hour.
+- At 18:38:16 `status` already reported `ready: true` with no blocker while the lock was still held, so ChatGPT had finished by then at the latest.
+- A recover task at 19:08:14, 5 s after the timeout, returned the answer.
+- Afterwards the tab showed two rendered turns, each with a final answer and not generating: `0:user 2:assistant 0:user 2:assistant`, the last answer 32,438 characters long.
+- Other consults could not use the WSL browser while the lock was held.
+
+**Not the same: the 15:06 UTC timeout the same day**
+- That consult was a new conversation (one turn) sent with a 5-minute budget. ChatGPT was still generating at the deadline, and a recover task at 15:19:56 returned the answer.
+
+**Fix**
+- Proposed, not yet approved: judge freshness by the answer paired with the request-matched last user turn, not by counts against the baseline. The same applies to the partial salvage, non-text and render-failed checks.
+
 ## Container MCP Idle Stop and Native Relay Deploy 2026-12-07
 
 On the user's go-ahead to merge and deploy both changes. Not an npm release: both live on `container/redesign-patches` only.
