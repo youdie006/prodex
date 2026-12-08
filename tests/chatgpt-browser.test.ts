@@ -1058,10 +1058,10 @@ Show more`;
   });
 
   it("never takes an answer the page failed to render for the answer, finished or partial", () => {
-    const failed = { answer: "This response couldn’t load", assistantMessageCount: 1, generating: false, answerRenderFailed: true };
-    expect(hasFreshChatGptAnswer(0, failed)).toBe(false);
-    expect(hasPartialChatGptAnswer(0, failed)).toBe(false);
-    expect(hasFreshChatGptAnswer(0, { ...failed, answer: "OK", answerRenderFailed: false })).toBe(true);
+    const failed = { answer: "This response couldn’t load", generating: false, answerRenderFailed: true };
+    expect(hasFreshChatGptAnswer(failed)).toBe(false);
+    expect(hasPartialChatGptAnswer(failed)).toBe(false);
+    expect(hasFreshChatGptAnswer({ ...failed, answer: "OK", answerRenderFailed: false })).toBe(true);
   });
 
   it("does not mistake ChatGPT's interruption notice for an answer", () => {
@@ -1995,21 +1995,12 @@ Show more`;
     expect(isUsableChatGptAnswer("Thinking caps are a metaphor for focus.")).toBe(true);
   });
 
-  it("waits for a newly added assistant message before accepting an answer", () => {
-    expect(
-      hasFreshChatGptAnswer(1, {
-        assistantMessageCount: 1,
-        answer: "old answer",
-        generating: false
-      })
-    ).toBe(false);
-    expect(
-      hasFreshChatGptAnswer(1, {
-        assistantMessageCount: 2,
-        answer: "PRODEX_PRO_SMOKE_OK",
-        generating: false
-      })
-    ).toBe(true);
+  // An earlier reply is kept out by the page read, which pairs the answer with
+  // the last user turn only (see "An old answer must not be paired" below).
+  it("accepts the request's answer only once it is finished", () => {
+    expect(hasFreshChatGptAnswer({ answer: "", generating: false })).toBe(false);
+    expect(hasFreshChatGptAnswer({ answer: "PRODEX_PRO_SMOKE_OK", generating: true })).toBe(false);
+    expect(hasFreshChatGptAnswer({ answer: "PRODEX_PRO_SMOKE_OK", generating: false })).toBe(true);
   });
 
   it("reports an in-flight response as a browser busy blocker", () => {
