@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- A follow-up into a conversation with three or more turns missed its finished answer and waited out its whole budget, holding the browser for every other consult. Before the send both earlier turns are on the page, so prodex counted two assistant messages. After submit ChatGPT takes the oldest turn off the page, so the count never rose above two, and prodex only accepted an answer once it did. Measured on WSL: on 2026-12-04 the answer was complete 5.5 minutes into a 40-minute wait, and on 2026-12-07 a follow-up held the browser for its full 60 minutes after ChatGPT had finished by the 31st. Each time, `recover` returned the answer within seconds. prodex now accepts the answer that follows this request's own turn, which it already checks by the request marker, without comparing counts. The same applies to the partial answer saved at a timeout, image answers and answers the page cannot display.
+
 ## 0.40.62
 
 ### Fixed

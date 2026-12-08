@@ -67,17 +67,13 @@ describe("resolveCdpTimeoutMs", () => {
 });
 
 describe("hasPartialChatGptAnswer", () => {
-  it("recognizes a new assistant message with usable text even while still generating", () => {
-    expect(hasPartialChatGptAnswer(0, { answer: "Here is a partial thought", assistantMessageCount: 1, generating: true })).toBe(true);
-  });
-
-  it("is false when no new assistant message appeared", () => {
-    expect(hasPartialChatGptAnswer(1, { answer: "text", assistantMessageCount: 1, generating: true })).toBe(false);
+  it("recognizes usable text even while it is still generating", () => {
+    expect(hasPartialChatGptAnswer({ answer: "Here is a partial thought" })).toBe(true);
   });
 
   it("is false for a bare thinking placeholder", () => {
-    expect(hasPartialChatGptAnswer(0, { answer: "Pro 생각 중", assistantMessageCount: 1, generating: true })).toBe(false);
-    expect(hasPartialChatGptAnswer(0, { answer: "", assistantMessageCount: 1, generating: true })).toBe(false);
+    expect(hasPartialChatGptAnswer({ answer: "Pro 생각 중" })).toBe(false);
+    expect(hasPartialChatGptAnswer({ answer: "" })).toBe(false);
   });
 });
 
