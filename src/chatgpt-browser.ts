@@ -1534,18 +1534,23 @@ export function shouldRecoverThreadNavigation(args: {
   return !chatGptUrlsReferToSameTarget(currentUrl, pinnedThreadUrl);
 }
 
+/**
+ * The answer to this request is finished. `state` must be a read whose last
+ * user turn is this request: the page pairs `answer` with that turn only, so it
+ * cannot be an earlier reply.
+ *
+ * This used to also require more assistant messages than before the send. In a
+ * conversation with three or more turns ChatGPT unmounts the oldest turn after
+ * submit, so the count never rose above the baseline: follow-ups missed their
+ * finished answer and held the browser for their whole budget (measured
+ * 2026-12-04 and 2026-12-07 on WSL).
+ */
 export function hasFreshChatGptAnswer(
-  previousAssistantMessageCount: number,
-  state: Pick<ChatGptAnswerState, "answer" | "assistantMessageCount" | "generating" | "answerRenderFailed">
+  state: Pick<ChatGptAnswerState, "answer" | "generating" | "answerRenderFailed">
 ): boolean {
-  return state.assistantMessageCount > previousAssistantMessageCount && isUsableChatGptAnswer(state.answer) && !state.generating &&
-    state.answerRenderFailed !== true;
+  return isUsableChatGptAnswer(state.answer) && !state.generating && state.answerRenderFailed !== true;
 }
 
-// Like hasFreshChatGptAnswer but WITHOUT requiring generation to have finished:
-// a new assistant message that already contains usable text but is still
-// streaming. Used to salvage the partial answer on a timeout instead of
-// discarding minutes of Pro reasoning.
 export interface AcceptanceTimeoutContext {
   requestId?: string;
   timeoutMs: number;
@@ -1596,12 +1601,14 @@ export function acceptanceTimeoutError(ctx: AcceptanceTimeoutContext): Error {
   });
 }
 
+// Like hasFreshChatGptAnswer, for the same request-matched reads, but WITHOUT
+// requiring generation to have finished: usable text that is still streaming.
+// Used to salvage the partial answer on a timeout instead of discarding minutes
+// of Pro reasoning.
 export function hasPartialChatGptAnswer(
-  previousAssistantMessageCount: number,
-  state: Pick<ChatGptAnswerState, "answer" | "assistantMessageCount" | "answerRenderFailed">
+  state: Pick<ChatGptAnswerState, "answer" | "answerRenderFailed">
 ): boolean {
-  return state.assistantMessageCount > previousAssistantMessageCount && isUsableChatGptAnswer(state.answer) &&
-    state.answerRenderFailed !== true;
+  return isUsableChatGptAnswer(state.answer) && state.answerRenderFailed !== true;
 }
 
 /**
@@ -5440,7 +5447,10 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     // count below never moves and the send used to wait out its whole budget
     // and report a timeout - measured again on 2026-09-29 after the page-only
     // reader replaced the transcript. Two quiet polls in a row settle it.
-    if (finalState.nonTextAnswer && !finalState.generating && finalState.userMessageCount > beforeSubmit.userMessageCount) {
+    // finalState's last user turn is this request (checked above), and the
+    // page reports an image only when it follows that turn, so no count
+    // against the baseline is needed - or reliable, see hasFreshChatGptAnswer.
+    if (finalState.nonTextAnswer && !finalState.generating) {
       nonTextPolls += 1;
       if (nonTextPolls >= 2) {
         nonTextSettled = true;
@@ -5451,7 +5461,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     nonTextPolls = 0;
     // Two reads in a row, so a failure the renderer is about to replace does
     // not end the send.
-    if (finalState.answerRenderFailed && !finalState.generating && finalState.assistantMessageCount > beforeSubmit.assistantMessageCount) {
+    if (finalState.answerRenderFailed && !finalState.generating) {
       renderFailedPolls += 1;
       if (renderFailedPolls >= 2) {
         throw attachSendWarnings(
@@ -5462,7 +5472,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       continue;
     }
     renderFailedPolls = 0;
-    if (!hasFreshChatGptAnswer(beforeSubmit.assistantMessageCount, finalState)) continue;
+    if (!hasFreshChatGptAnswer(finalState)) continue;
     // A "fresh" answer must also be stable: ChatGPT can momentarily look done
     // mid-stream, and the streaming caret renders as a literal trailing
     // character that can outlive the stop button. The tracker requires extra
@@ -5487,7 +5497,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       warnings: withDialogNote([...sendWarnings]).filter((warning): warning is string => Boolean(warning))
     };
   }
-  if (answerSettled && completed && hasFreshChatGptAnswer(beforeSubmit.assistantMessageCount, completed)) {
+  if (answerSettled && completed && hasFreshChatGptAnswer(completed)) {
     emitProgress("answered");
     return {
       url: pinnedThreadUrl ?? completed.url,
@@ -5507,7 +5517,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
   // Timed out while the answer was still streaming: salvage the partial text
   // (a truncated-but-real Pro answer is far more useful than losing it) and
   // flag it so the caller records the incompleteness and the retry hint.
-  if (completed && hasPartialChatGptAnswer(beforeSubmit.assistantMessageCount, completed)) {
+  if (completed && hasPartialChatGptAnswer(completed)) {
     emitProgress("answered", "partial");
     return {
       url: pinnedThreadUrl ?? completed.url,
