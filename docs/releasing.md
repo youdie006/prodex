@@ -16,6 +16,42 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## Follow-up Answer Fix and Container Swaps 2026-12-08
+
+On the user's go-ahead to fix the follow-up timeout (see the two sections below) and swap the containers. Not released to npm yet.
+
+**The change**
+- Main PR #138 (`fix/follow-up-fresh-answer`, `581cf8d`, merge `3ef3f43`).
+  - The wait loop already keeps only reads whose last user turn carries this request's marker, and the page read pairs the answer with that turn. The checks below no longer compare message counts with the pre-send baseline:
+    - the finished-answer check;
+    - the partial answer saved at the deadline;
+    - the image-answer settle;
+    - the render-failed stop.
+  - New `tests/follow-up-unmounted-turn.test.ts` drives a send through a fake page that unmounts the oldest turn. 4 of its 5 tests failed before the change; the guard that keeps waiting while the request has no answer passed. All 5 pass after the change.
+  - main: 166 files, 2060 passed, 3 skipped. CI passed all 7 checks.
+- Container PR #139 (`port/follow-up-fresh-answer`, `a05345d`, merge `c46b69a`) ports it.
+  - The source edits were made by hand, because one nearby comment differs from main.
+  - The new test's fake page recognizes the branch's posted-prompt check.
+  - The same 4 of 5 tests failed without the source change and all 5 pass with it.
+  - Container suite: 185 files, 2420 passed, 30 skipped. 27 of the skips are Rust parity tests without a local binary.
+  - CI passed all 7 checks.
+
+**Container swaps to `c46b69a` (send lock free before each, no thread errors after)**
+- `scripts/`, `containers/` and `relay/` did not change since `6ab8cf6`, so the host relays were not touched. Both built `dist/chatgpt-browser.js` files carry the new check.
+- WSL: image `2e7c8bb0ba93`, started 00:28:56 UTC. Healthy, using 329 processes and 2.1 GiB. 25 relays reconnected.
+- M3 (colima `prodex-check`): image `8b8fb36ea25c`, started 00:29:08 UTC. Healthy, using 178 processes and 1.2 GiB. 7 relays reconnected. The M3 checkout is at `c46b69a`.
+- `pro browser check` from a temporary directory: `chatgpt: ok logged_in=true composer=true`, `model_hints: 6 Pro`.
+- `pro browser smoke` on both: `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
+
+**Live check on WSL, 00:31-00:32 UTC**
+- A new chat and two `--continue` follow-ups, each a one-line question:
+  - Turn 1: baseline 0/0, done in 32 s.
+  - Turn 2: baseline 1/1, done in 16 s.
+  - Turn 3: baseline 2 user and 2 assistant messages, the shape that missed its answer, done in 18 s with no warnings.
+- All three landed in the same conversation.
+- Whether ChatGPT unmounted the oldest turn during turn 3 was not recorded, so this shows the fixed send completes in that shape. It does not reproduce the failure first.
+- The tab was returned to `https://chatgpt.com/`.
+
 ## WSL Follow-up Consult Missed Its Finished Answer Again 2026-12-07
 
 A third timeout of the 2026-12-04 shape, after the cause was confirmed.
@@ -38,7 +74,7 @@ A third timeout of the 2026-12-04 shape, after the cause was confirmed.
 - That consult was a new conversation (one turn) sent with a 5-minute budget. ChatGPT was still generating at the deadline, and a recover task at 15:19:56 returned the answer.
 
 **Fix**
-- Proposed, not yet approved: judge freshness by the answer paired with the request-matched last user turn, not by counts against the baseline. The same applies to the partial salvage, non-text and render-failed checks.
+- Fixed by main PR #138 and container PR #139 on 2026-12-08; see the section above.
 
 ## Container MCP Idle Stop and Native Relay Deploy 2026-12-07
 
