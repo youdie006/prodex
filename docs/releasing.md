@@ -16,9 +16,27 @@ Release target: `v0.40.13` on `main`. The GitHub Release records the resolved co
 
 The release adds a guarded, opt-in transition and more accurate blocker reporting. It does not claim that headless Pro consultation is verified on either deployment target or that authentication can be retained indefinitely.
 
+## 0.40.63 Release Record
+
+Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0.40.63`, published 2026-12-09, on the user's go-ahead. It carries one fix: a follow-up into a conversation with three or more turns no longer misses its finished answer. "Follow-up Answer Fix and Container Swaps 2026-12-08" below covers the change and the container swaps.
+
+**Publishing**
+- `npm run release:verify` passed on the release commit (scratchpad `release63.sh`).
+- `publish.yml` run 48192067699 passed on its first attempt, all 7 jobs (00:00-00:18 UTC).
+  - It published to npm with SLSA v1 provenance.
+  - It created the GitHub Release (00:18:42 UTC) from the one `CHANGELOG.md` entry.
+- The slowest verification job was Windows at 14 min 18 s; macOS Intel took 10 min 47 s.
+
+**Installed**
+- WSL, M3, Mac mini: `prodex --version` reports 0.40.63.
+- The maintainer watchdog checkout was pulled to `f9e6cfc` and rebuilt.
+- No native host-side `prodex mcp` or `prodex start` was running on WSL, M3 or the Mac mini. Container relays and the browser container's own processes were not counted.
+- MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
+- The containers already carry the fix, through container PR #139 (`c46b69a`).
+
 ## Follow-up Answer Fix and Container Swaps 2026-12-08
 
-On the user's go-ahead to fix the follow-up timeout (see the two sections below) and swap the containers. Not released to npm yet.
+On the user's go-ahead to fix the follow-up timeout (see the two sections below) and swap the containers. Released in 0.40.63 (see above).
 
 **The change**
 - Main PR #138 (`fix/follow-up-fresh-answer`, `581cf8d`, merge `3ef3f43`).
