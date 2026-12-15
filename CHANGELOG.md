@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.40.65
 
 ### Fixed
 - A Pro send could still wait out its whole budget behind ChatGPT's "Pro consumes usage faster" notice, holding the browser for every other consult. 0.40.64 pressed the notice's "Got it" only if the notice was open 1.5 seconds after Enter. Measured 2026-12-15 20:17-20:22 UTC on the WSL host: right after ChatGPT shipped a new web build, the hourly watchdog's round trip on a freshly loaded tab waited its full 5 minutes for the prompt to post and stopped as `prompt_acceptance_unconfirmed`, with the notice still open afterwards. The same check on the same build an hour later pressed the notice 0.7 seconds after it opened and finished in 10 seconds. While prodex waits for the prompt to post, it now presses "Got it" whenever the notice opens, then keeps waiting; the result carries `pro_usage_notice_acknowledged` once.
