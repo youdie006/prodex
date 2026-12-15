@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.40.64
 
 ### Fixed
 - A Pro send stopped as `usage_limit` within seconds although no limit had been reached, and its prompt was never sent. Measured 2026-12-15 on WSL: with Pro selected, ChatGPT answered Enter with a "Pro consumes usage faster" notice ("Pro thinks more to help with challenging tasks, so you may reach your usage limit sooner.", buttons "Adjust effort" and "Got it") and held the prompt until it was acknowledged. The blocker scan read "usage limit" in that warning and stopped the send 14 seconds after submit. When the notice holds a prompt, prodex now presses "Got it", which is what sends it, waits for the prompt to post and carries on; the result carries `pro_usage_notice_acknowledged`. The blocker scan no longer counts that notice's wording as a limit, while a reached limit on the same page is still reported. Only the English wording was measured.
