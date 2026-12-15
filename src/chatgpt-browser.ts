@@ -1960,7 +1960,7 @@ export function detectChatGptBlocker(
       next_step: "Solve it manually in the visible browser."
     };
   }
-  if (/message limit|usage limit|model limit|rate limit|you.?ve reached|try again later|limit resets|사용 한도|메시지 한도|모델 한도|요금 제한|나중에 다시/i.test(haystack)) {
+  if (/message limit|usage limit|model limit|rate limit|you.?ve reached|try again later|limit resets|사용 한도|메시지 한도|모델 한도|요금 제한|나중에 다시/i.test(withoutProUsageNotice(haystack))) {
     return {
       code: "usage_limit",
       message: "ChatGPT is reporting a usage, message, model, or rate limit.",
@@ -1978,6 +1978,41 @@ export function detectChatGptBlocker(
   }
   return undefined;
 }
+
+// Measured 2026-12-15: with Pro selected, ChatGPT answered the first Enter with
+// a modal, "Pro consumes usage faster" / "Pro thinks more to help with
+// challenging tasks, so you may reach your usage limit sooner." with "Adjust
+// effort" and "Got it", and held the prompt until it was acknowledged. It warns
+// about a limit nobody has reached; its "usage limit" stopped a send as
+// usage_limit. Only that measured wording is removed before the limit test, so
+// a reached limit on the same page is still reported.
+const CHATGPT_PRO_USAGE_NOTICE_TEXT = /pro consumes usage faster|you may reach your usage limit sooner/gi;
+
+function withoutProUsageNotice(text: string): string {
+  return text.replace(CHATGPT_PRO_USAGE_NOTICE_TEXT, " ");
+}
+
+/**
+ * Presses "Got it" on the Pro usage notice when it is open, which is how
+ * ChatGPT lets a held prompt go. Returns "acknowledged", "absent", or
+ * "no_button". A synthetic click is enough here (measured 2026-12-15); the
+ * submit button is different and needs a real mouse event.
+ */
+export function chatGptProUsageNoticeAcknowledgeExpression(): string {
+  return `(() => {
+    const dialog = [...document.querySelectorAll('[role="dialog"]')]
+      .find((node) => /pro consumes usage faster/i.test(node.innerText || ""));
+    if (!dialog) return "absent";
+    const button = [...dialog.querySelectorAll("button")]
+      .find((node) => (node.innerText || "").trim().toLowerCase() === "got it");
+    if (!button) return "no_button";
+    button.click();
+    return "acknowledged";
+  })()`;
+}
+
+export const CHATGPT_PRO_USAGE_NOTICE_WARNING =
+  'pro_usage_notice_acknowledged: ChatGPT held the prompt behind its "Pro consumes usage faster" notice; prodex pressed "Got it", which sent it. No usage limit was reported.';
 
 function looksLikeObservedCloudflare502(text: string): boolean {
   const normalized = text.replace(/\s+/g, " ").trim();
@@ -5288,6 +5323,12 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     await cdp.send("Input.dispatchKeyEvent", enterKeyEvent("keyDown"));
     await cdp.send("Input.dispatchKeyEvent", enterKeyEvent("keyUp"));
     let promptPosted = await waitForExpressionTrue(cdp, promptPostedExpression, 1_500);
+    // The Pro usage notice holds the prompt; "Got it" lets it go. Acknowledge
+    // it before the button fallback, whose click would land on the modal.
+    if (!promptPosted && (await cdp.evaluate<string>(chatGptProUsageNoticeAcknowledgeExpression())) === "acknowledged") {
+      sendWarnings.push(CHATGPT_PRO_USAGE_NOTICE_WARNING);
+      promptPosted = await waitForExpressionTrue(cdp, promptPostedExpression, 5_000);
+    }
     for (let attempt = 0; attempt < 3 && !promptPosted; attempt += 1) {
       const submitted = await cdp.evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(submitExpression());
       if (submitted.ok && submitted.x !== undefined && submitted.y !== undefined) {
