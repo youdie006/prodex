@@ -34,6 +34,23 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Release 0.40.64 2026-12-15
+
+Released on the user's go-ahead, because host CLIs on every machine kept stopping Pro sends as `usage_limit` on the Pro usage notice (see the next section).
+
+- Contents: main PR #141 only (the Pro usage notice is acknowledged, not read as a limit).
+- Release commit `7ae1b77`, cut from `6183776`.
+  - `release:verify` passed.
+  - Tag `v0.40.64`, GitHub Release https://github.com/youdie006/prodex/releases/tag/v0.40.64 (15:45:46 UTC).
+- Publish run 49575411410 passed on the first try: all six platforms, including macOS 15 Intel with the ripgrep step from PR #143, and `publish to npm`. The npm registry shows `0.40.64`.
+- Installed and checked with `prodex --version`: WSL host, M3 and the Mac mini all report `0.40.64`. The maintainer checkout is at `7ae1b77` and built.
+  - No long-running host prodex process (such as a host `prodex mcp`) was running on any of the three, so nothing needed a restart.
+  - WSL host `prodex pro browser check` afterwards: `chatgpt: ok logged_in=true composer=true`.
+- Not installed: MacBook M4 (still `0.40.51`, offline). Run `~/.local/share/prodex-maint/m4install-0.40.64.sh` while it is awake.
+- One more host send was held by the notice before the release: `task_20261215_152711_gpt-pro-consult` (harness_eg, 15:27:11 UTC, `usage_limit`, retryable false).
+  - At that session's request its held prompt was released with "Got it" at 15:29. No other host send had happened since 15:27:11, and the posted turn carried the request's marker.
+  - The answer finished at 15:30:07. The session was given the thread and request id to recover it itself.
+
 ## Pro Usage Notice Fix and Container Swaps 2026-12-15
 
 **Incident (WSL, 10:22-10:35 UTC)**
