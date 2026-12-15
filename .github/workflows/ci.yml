@@ -70,8 +70,30 @@ jobs:
             rg --version
             exit 0
           fi
-          brew install ripgrep
-          rg --version
+          # Use ripgrep's own release build, pinned by checksum. Measured
+          # 2026-12-15: Homebrew's ripgrep 16.0.0 had no macOS Intel bottle, so
+          # `brew install ripgrep` built cmake, openssl and other dependencies
+          # from source and the job hit its 40-minute limit twice (main PRs #141
+          # and #142). Same step as main PR #143.
+          version=16.0.0
+          case "$(uname -m)" in
+            x86_64) target=x86_64-apple-darwin; sha256=aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa ;;
+            arm64) target=aarch64-apple-darwin; sha256=5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1 ;;
+            *) echo "unsupported macOS architecture $(uname -m)"; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/ripgrep.tar.gz"
+          for attempt in 1 2 3; do
+            if curl -fsSL --max-time 120 -o "$archive" "https://github.com/BurntSushi/ripgrep/releases/download/$version/ripgrep-$version-$target.tar.gz"; then break; fi
+            [ "$attempt" = 3 ] && exit 1
+            echo "ripgrep download failed (attempt $attempt); retrying in $((20 * attempt))s"
+            sleep $((20 * attempt))
+          done
+          echo "$sha256  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/ripgrep-bin"
+          cp "$RUNNER_TEMP/ripgrep-$version-$target/rg" "$RUNNER_TEMP/ripgrep-bin/rg"
+          echo "$RUNNER_TEMP/ripgrep-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ripgrep-bin/rg" --version
 
       - name: Ensure ripgrep is installed (Windows)
         if: runner.os == 'Windows'
