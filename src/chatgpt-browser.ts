@@ -2011,6 +2011,15 @@ export function chatGptProUsageNoticeAcknowledgeExpression(): string {
   })()`;
 }
 
+/** Presses "Got it" if the Pro usage notice is open; a failed read counts as not open. */
+async function acknowledgeProUsageNotice(page: DevtoolsPage): Promise<boolean> {
+  try {
+    return (await evaluateOnPage<string>(page, chatGptProUsageNoticeAcknowledgeExpression())) === "acknowledged";
+  } catch {
+    return false;
+  }
+}
+
 export const CHATGPT_PRO_USAGE_NOTICE_WARNING =
   'pro_usage_notice_acknowledged: ChatGPT held the prompt behind its "Pro consumes usage faster" notice; prodex pressed "Got it", which sent it. No usage limit was reported.';
 
@@ -5326,7 +5335,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     // The Pro usage notice holds the prompt; "Got it" lets it go. Acknowledge
     // it before the button fallback, whose click would land on the modal.
     if (!promptPosted && (await cdp.evaluate<string>(chatGptProUsageNoticeAcknowledgeExpression())) === "acknowledged") {
-      sendWarnings.push(CHATGPT_PRO_USAGE_NOTICE_WARNING);
+      if (!sendWarnings.includes(CHATGPT_PRO_USAGE_NOTICE_WARNING)) sendWarnings.push(CHATGPT_PRO_USAGE_NOTICE_WARNING);
       promptPosted = await waitForExpressionTrue(cdp, promptPostedExpression, 5_000);
     }
     for (let attempt = 0; attempt < 3 && !promptPosted; attempt += 1) {
@@ -5387,6 +5396,13 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       continue;
     }
     if (hasChatGptPromptAcceptance(beforeSubmit, finalState)) throw requestMismatch(normalizedTargetUrl);
+    // The Pro usage notice can open after the check right after Enter: measured
+    // 2026-12-15 on a tab freshly loaded after a ChatGPT web release, the send
+    // waited out its whole budget with the notice holding the prompt.
+    if (await acknowledgeProUsageNotice(page)) {
+      if (!sendWarnings.includes(CHATGPT_PRO_USAGE_NOTICE_WARNING)) sendWarnings.push(CHATGPT_PRO_USAGE_NOTICE_WARNING);
+      continue;
+    }
     emitProgress("waiting", "prompt posting");
   }
   if (!accepted) {
