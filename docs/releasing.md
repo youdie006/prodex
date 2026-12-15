@@ -57,6 +57,7 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - CI on both PRs: 6 of 7 checks passed. The macOS 15 Intel job was cancelled twice each at "Ensure ripgrep is installed (macOS)". It hit the 40-minute limit before any test ran.
   - Cause: Homebrew's ripgrep 16.0.0 has no Intel bottle, so brew built cmake, openssl and other dependencies from source; cmake alone took 24 minutes.
   - The user approved merging on that basis. The fix is PR #143, which installs ripgrep's pinned release build on macOS.
+  - PR #143 (`ci/macos-ripgrep-release`, merge `5be6ff4`) and its container port PR #144 (merge `9bfe92a`) download ripgrep 16.0.0's release archive and check a pinned SHA-256. All 7 checks passed on each, and the macOS Intel step finished in seconds. CI only, so the containers were not rebuilt for it.
 - Only the English wording was measured. The "Got it" path has not run against the real notice: neither post-swap smoke showed the notice.
 
 **Container swaps to `2228dbb` (send lock free before each)**
