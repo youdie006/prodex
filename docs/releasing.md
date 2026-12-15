@@ -34,6 +34,43 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Late Pro Usage Notice Fix, Container Swaps and Release 0.40.65 2026-12-15
+
+**What 0.40.64 missed**
+- 0.40.64 pressed the notice's "Got it" only if the notice was open 1.5 s after Enter.
+- The hourly UI watchdog (cron `17 * * * *`, `ui-watchdog.mjs --canary --revive --file-issue`, using the maintainer checkout's CLI from the gptprouse directory) round-trips a smoke prompt when the canary sees ChatGPT's web build change.
+  - 20:17 UTC (build `123ecead` -> `bdc1c297`, 0.40.64): it waited its full 5 minutes for the prompt to post and stopped as `prompt_acceptance_unconfirmed`, filing issue #145. The notice was still open afterwards.
+  - 22:17 UTC (build `bdc1c297` -> `25605095`): the same outcome, added as a comment on #145. The maintainer checkout was still on 0.40.64 then.
+  - Issue #140 (opened 2026-12-14 22:17, 15 comments) holds the watchdog's earlier hourly reports of the original false `usage_limit`.
+- Instrumented sends on the WSL host at 21:51 UTC (0.40.64 plus a debug line) and 22:42 UTC (0.40.65) found the notice right after Enter and finished in about 10 s. Both cases where it was missed came right after a web build change, on a freshly revived tab.
+
+**The change**
+- Main PR #146 (`fix/pro-usage-notice-late`, `9465f80`, merge `f18ede7`): while waiting for the prompt to post, the send presses "Got it" whenever the notice is open and keeps waiting. `pro_usage_notice_acknowledged` is added once.
+  - The new test, in which the notice opens after the third answer read, timed out before the change and passes after.
+  - main: 167 files, 2065 passed, 3 skipped. CI passed all 7 checks.
+- Container PR #147 (`906fc8e`, merge `750541f`): main's src and test diff applied cleanly.
+  - The new test fails without the source change.
+  - Container suite: 186 files, 2425 passed, 30 skipped. CI passed all 7 checks.
+
+**Container swaps to `750541f` (send lock free before each)**
+- `scripts/`, `containers/` and `relay/` did not change, so the host relays were not touched. Both running builds carry the new wait.
+- WSL: image `b4b12c9ce86a`, started 22:13:49 UTC, healthy.
+- M3: image `71b1145739e9`, started 22:15:13 UTC, healthy. The M3 checkout is at `750541f`.
+- On both: `pro browser check` reported `chatgpt: ok`, and the smoke returned `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings. Both tabs were returned home.
+
+**Release 0.40.65**
+- Release commit `bcb60e9`, cut from `f18ede7`. `release:verify` passed.
+- Tag `v0.40.65`, GitHub Release https://github.com/youdie006/prodex/releases/tag/v0.40.65 (22:38:46 UTC).
+- Publish run 49661343601: all 7 jobs succeeded on the first try. The npm registry shows `0.40.65`.
+- Installed: WSL host, M3 and Mac mini report `0.40.65`. The maintainer checkout used by the watchdog is at `bcb60e9` and built.
+  - No long-running host prodex process needed a restart.
+  - MacBook M4 is still `0.40.51` (offline).
+- Live check on the WSL host at 22:42 UTC with 0.40.65 (`ask --new-chat --model Pro`):
+  - The notice opened after Enter and was pressed. The answer was `PRODEX_PRO_SMOKE_OK` with `pro_usage_notice_acknowledged`.
+  - The watchdog prompt the notice had been holding since 22:17 was not sent.
+  - The tab was returned home, and `prodex pro browser check` reported `chatgpt: ok`.
+- The late-opening path has still not been seen live. The next watchdog run after a web build change will exercise it.
+
 ## Release 0.40.64 2026-12-15
 
 Released on the user's go-ahead, because host CLIs on every machine kept stopping Pro sends as `usage_limit` on the Pro usage notice (see the next section).
