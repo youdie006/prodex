@@ -34,6 +34,41 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Pro Usage Notice Fix and Container Swaps 2026-12-15
+
+**Incident (WSL, 10:22-10:35 UTC)**
+- `task_20261215_102258_gpt-pro-consult` stopped as `usage_limit` 14 s after submit. No limit had been reached.
+  - With Pro selected, ChatGPT answered Enter with a modal:
+    - heading "Pro consumes usage faster";
+    - "Pro thinks more to help with challenging tasks, so you may reach your usage limit sooner.";
+    - buttons "Adjust effort", "Got it" and "Close dialog".
+  - The modal held the prompt. The acceptance poll read "usage limit" in it.
+  - History showed only the home page at 10:22:59, so nothing had been sent.
+- With the user's approval to close the modal, "Got it" was pressed over CDP at about 10:27. That sent the held prompt into a new conversation. Closing the modal was the intent; sending was not anticipated.
+- The answer finished at 10:31:46. The sending session (qwen project) was told not to resend and recovered it at 10:34:47 (`task_20261215_103447_gpt-pro-consult-recovered`, done).
+
+**The change**
+- Main PR #141 (`fix/pro-usage-notice`, `b35364d`, merge `ebcdb53`):
+  - `detectChatGptBlocker` removes only the notice's measured wording before the usage-limit test, so a reached limit is still reported.
+  - After Enter, a prompt held by the notice is released by pressing "Got it". The send waits for the prompt to post, and the result carries `pro_usage_notice_acknowledged`.
+  - New `tests/pro-usage-notice.test.ts`. 2 of its 3 tests failed with `usage_limit` before the change, and all 3 pass after it.
+  - main: 2062 passed, 3 skipped. `package-bin` passes with `dist` built.
+- Container PR #142 (`port/pro-usage-notice`, `611829d`, merge `2228dbb`) ports it. The test's fake page also answers the branch's posted-prompt check. Container suite: 186 files, 2424 passed, 30 skipped.
+- CI on both PRs: 6 of 7 checks passed. The macOS 15 Intel job was cancelled twice each at "Ensure ripgrep is installed (macOS)". It hit the 40-minute limit before any test ran.
+  - Cause: Homebrew's ripgrep 16.0.0 has no Intel bottle, so brew built cmake, openssl and other dependencies from source; cmake alone took 24 minutes.
+  - The user approved merging on that basis. The fix is PR #143, which installs ripgrep's pinned release build on macOS.
+- Only the English wording was measured. The "Got it" path has not run against the real notice: neither post-swap smoke showed the notice.
+
+**Container swaps to `2228dbb` (send lock free before each)**
+- `scripts/`, `containers/` and `relay/` did not change since `c46b69a`, so the host relays were not touched. Both running `dist/chatgpt-browser.js` files carry the new code.
+- WSL: image `0a669849fd52`, started 12:16:46 UTC, healthy, 181 processes, 828 MiB.
+  - `pro browser check`: `chatgpt: ok logged_in=true composer=true`, `model_hints: 6.3 Astra Pro`.
+  - Smoke: `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
+- M3 (colima `prodex-check`): image `4dad745c827b`, started 12:16:19 UTC, healthy, 147 processes, 750 MiB. The M3 checkout is at `2228dbb`.
+  - `pro browser check`, one minute after the start, showed `blocked logged_in=true composer=false` while the page loaded.
+  - The smoke right after returned `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
+- Both tabs were returned to `https://chatgpt.com/`.
+
 ## Follow-up Answer Fix and Container Swaps 2026-12-08
 
 On the user's go-ahead to fix the follow-up timeout (see the two sections below) and swap the containers. Released in 0.40.63 (see above).
