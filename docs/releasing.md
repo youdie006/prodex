@@ -70,6 +70,16 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
   - The smoke right after returned `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
 - Both tabs were returned to `https://chatgpt.com/`.
 
+**Same notice in the WSL host browser, found 15:05 UTC**
+- The WSL host runs its own Chrome on 127.0.0.1:9333 (profile `~/.local/share/prodex/chrome-chatgpt-pro`, Xvfb, started 2026-12-14 22:17 UTC). It is separate from the container's browser, which is published on 39333.
+- The host `prodex` (npm 0.40.63, without #141) reads that browser. The notice was open there, so `prodex pro browser check` reported `blocked usage_limit` while the container reported `ready`.
+  - About ten agent sessions took that to mean prodex was rate-limited.
+  - A host task at 10:41:34 UTC (`~/.harness/.bridge`, `task_20261215_104134_gpt-pro-consult`) was blocked before typing (`usage_limit`, retryable).
+- "Got it" was pressed with an empty composer and no user turn on the page. It still sent a prompt the notice had been holding: an earlier host `prodex pro browser smoke` prompt. It landed in a new conversation outside any project and was answered.
+  - A held prompt is not visible in the composer or the transcript.
+- The host tab was returned home. `prodex pro browser check` then reported `chatgpt: ok`.
+- The affected sessions were told it was a false alarm. Host CLIs, on every machine, keep the false `usage_limit` until a release carries #141.
+
 ## Follow-up Answer Fix and Container Swaps 2026-12-08
 
 On the user's go-ahead to fix the follow-up timeout (see the two sections below) and swap the containers. Released in 0.40.63 (see above).
