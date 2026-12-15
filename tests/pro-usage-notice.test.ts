@@ -39,6 +39,20 @@ describe("the Pro usage notice", () => {
     expect(result.value).toMatchObject({ answer: "the finished answer", requestVerified: true });
     expect(result.value?.warnings.join("\n")).toMatch(/^pro_usage_notice_acknowledged: /m);
   });
+
+  // Measured 2026-12-15 20:17-20:22 UTC on the WSL host: right after ChatGPT
+  // shipped a new web build, the watchdog's round trip on a freshly loaded tab
+  // waited its whole 5 minutes for the prompt to post and stopped as
+  // prompt_acceptance_unconfirmed, with the notice open afterwards. The check
+  // right after Enter runs once; a notice that opens later was never pressed.
+  it("is acknowledged when it opens after the check right after Enter", async () => {
+    const fixture = install(3);
+    const result = await settle(sendChatGptPrompt({ port: 19333, prompt: "a Pro question", targetUrl: thread, timeoutMs: 120_000 }), 130_000);
+    expect(result.error).toBeUndefined();
+    expect(fixture.acknowledged).toBe(1);
+    expect(result.value).toMatchObject({ answer: "the finished answer", requestVerified: true });
+    expect(result.value?.warnings.filter((w: string) => w.startsWith("pro_usage_notice_acknowledged:"))).toHaveLength(1);
+  });
 });
 
 async function settle<T>(promise: Promise<T>, advanceMs: number): Promise<{ value?: T; error?: any }> {
@@ -50,9 +64,9 @@ async function settle<T>(promise: Promise<T>, advanceMs: number): Promise<{ valu
 // A visible, idle tab on an existing conversation. Enter opens the notice and
 // holds the prompt; pressing the notice's "Got it" posts it, and the answer is
 // finished from the third read after that.
-function install() {
+function install(noticeAfterReads = 0) {
   vi.useFakeTimers();
-  const fixture = { submissions: 0, noticeOpen: false, posted: false, acknowledged: 0, prompt: "", reads: 0 };
+  const fixture = { submissions: 0, noticeOpen: false, noticePending: false, readsWhilePending: 0, posted: false, acknowledged: 0, prompt: "", reads: 0 };
   vi.stubGlobal("fetch", vi.fn(async () => ({
     ok: true,
     json: async () => [{ id: "a", type: "page", title: "ChatGPT", url: thread, webSocketDebuggerUrl: "ws://fake/a" }]
@@ -69,7 +83,10 @@ function install() {
       queueMicrotask(() => {
         if (request.method === "Input.dispatchKeyEvent" && request.params?.key === "Enter" && request.params?.type === "keyDown") {
           fixture.submissions += 1;
-          if (!fixture.posted) fixture.noticeOpen = true;
+          if (!fixture.posted) {
+            if (noticeAfterReads === 0) fixture.noticeOpen = true;
+            else fixture.noticePending = true;
+          }
         }
         let value: unknown;
         if (request.method === "Runtime.evaluate") {
@@ -90,6 +107,10 @@ function install() {
             } else value = "absent";
           }
           else if (expression.includes("assistantMessageCount")) {
+            if (fixture.noticePending && ++fixture.readsWhilePending >= noticeAfterReads) {
+              fixture.noticePending = false;
+              fixture.noticeOpen = true;
+            }
             const page = fixture.posted
               ? (++fixture.reads <= 2
                 ? { answer: "", assistantMessageCount: 1, userMessageCount: 2, generating: true }
