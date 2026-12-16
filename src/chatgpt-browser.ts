@@ -1819,8 +1819,10 @@ export interface PickerSelectionPlan {
  * top step; once it moved to Instant the same command failed.
  *
  * Pro stopped being a model and became that top step, but it is the pinned
- * default in every repo configured before the change, so it is honoured where
- * it now lives rather than failing every one of them - out loud.
+ * default in every repo configured before the change, and prodex's own default
+ * since 2026-12-16, so it is honoured where it now lives without a warning: the
+ * request lands where it was meant. Any other step named as a model, and Pro
+ * overridden by an explicit effort, still say so.
  */
 export function pickerSelectionPlan(input: { model?: string; effort?: string }): PickerSelectionPlan {
   const plan: PickerSelectionPlan = {};
@@ -1828,7 +1830,7 @@ export function pickerSelectionPlan(input: { model?: string; effort?: string }):
   if (input.effort !== undefined) plan.sliderLabel = input.effort;
   else if (modelAsEffort !== undefined) plan.sliderLabel = modelAsEffort;
   if (input.model !== undefined && modelAsEffort === undefined) plan.modelLabel = input.model;
-  if (modelAsEffort !== undefined) {
+  if (modelAsEffort !== undefined && !(modelAsEffort === "Pro" && input.effort === undefined)) {
     plan.warning =
       `model_is_now_an_effort: ChatGPT's picker lists ${input.model!.trim()} as an effort step, not a model, so --model ${input.model} was ` +
       (input.effort === undefined
