@@ -34,6 +34,50 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Korean Pro Notice, Pro by Default, Container Swaps and Release 0.40.66 2026-12-16
+
+Released on the user's go-ahead ("전부 진행"): merge on green CI, port and swap both containers, publish, install everywhere, then re-test the Pro path on M3 and M4.
+
+**What was found**
+- MacBook M4, 0.40.65, after the user logged the dedicated profile in at 11:40 UTC:
+  - `pro browser check` reported `chatgpt: ok`, but `ask --new-chat --model Pro` from a temp directory stopped as `usage_limit` 6 s after Enter (11:43 UTC).
+  - The M4 ChatGPT renders in Korean (`lang` `ko`). A watched resend at 11:49 UTC caught the dialog: heading "Pro는 사용 한도를 더 빠르게 소진합니다", buttons "추론 수준 조정", "알겠습니다", "대화 상자 닫기". 0.40.64/0.40.65 only set aside and pressed the English notice.
+  - Three test sends in all, from temp directories. The tab's History shows no conversation visit, so none was posted.
+  - Navigating home left the held prompt in the composer as a draft, and the next send refused it as `composer_text_mismatch`. The draft held only the smoke prompt and was cleared. The tab was returned home.
+  - The WSL host, the WSL container and the M3 container render in English (`lang` `en-US`); only M4 was affected.
+- M3's slider sat on "6.2 Sol - Instant". A send with no model or effort, and the post-swap smoke, therefore ran on Instant there; earlier M3 smokes never covered the Pro path.
+
+**The changes**
+- Main PR #149 (`fix/korean-pro-usage-notice`, `7a9e19f`, merge `eaab889`): the blocker scan also sets aside the Korean notice wording, and the acknowledge step presses "알겠습니다" as well as "Got it".
+  - The new tests failed first: the Korean notice was read as `usage_limit`, and the acknowledge expression returned `absent`.
+  - main: 167 files, 2072 passed, 3 skipped. CI passed all 7 checks.
+- Main PR #150 (`feat/default-pro-selection`, `7f208d5`, merge `b3d59af`): a send with no model or effort, and none saved in the repo or `PRODEX_DEFAULT_*`, selects Pro.
+  - `pro browser smoke` uses the same selection, but never a project.
+  - `--model Pro` alone no longer warns `model_is_now_an_effort`, and the now unreachable `model_selection_warning` is gone.
+  - `pro browser check` still verifies only saved defaults (`loadSavedBrowserDefaults`).
+  - `release:verify` passed.
+  - CI: the Windows job first timed out in `tests/cli.test.ts` "uses an explicit --cwd target for local HTTP MCP start" (90 s). That test sends SIGTERM 50 ms after starting the server, and the change does not touch that path. The rerun passed.
+- Container PR #151 (`5f51db5`, merge `b9283c3`): main's src and test diffs applied with two comment-only conflicts resolved by hand.
+  - Container suite: 186 files, 2430 passed, 30 skipped. CI passed all 7 checks.
+
+**Container swaps to `b9283c3` (send lock free before each)**
+- WSL: image `ed1b18d4f130`, started 12:37:35 UTC, healthy.
+- M3: image `fdf5491ee6b3`, started 12:37:47 UTC, healthy.
+- Post-swap smokes (both on Pro now):
+  - WSL: picker hint "6.3 Astra Pro", `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, no warnings.
+  - M3: hint "Instant" before the smoke. The smoke answered `PRODEX_PRO_SMOKE_OK`, `requestVerified: true`, with `pro_usage_notice_acknowledged`, and `check` then showed "6.3 Astra Pro".
+  - Both tabs were returned home.
+
+**Release 0.40.66**
+- Release commit `3b0c089`, cut from `b3d59af`. `release:verify` passed.
+- Tag `v0.40.66`, GitHub Release https://github.com/youdie006/prodex/releases/tag/v0.40.66 (13:22:54 UTC).
+- Publish run 49798907068:
+  - The first attempt failed in macOS Intel's "Verify a fresh headless browser without an account" step ("browser launch smoke failed: The operation was aborted due to timeout"), so npm publishing was skipped. The same step passed on this code in the PR runs.
+  - Rerunning the failed job passed, and the publish job then succeeded. The npm registry shows `0.40.66`.
+- Installed: WSL host, M3 and Mac mini report `0.40.66`. The maintainer checkout used by the watchdog is at `3b0c089` and built.
+- Live check on the WSL host with 0.40.66 (`pro browser smoke`, no flags): it applied `model=Pro`, the notice was pressed, and the answer was `PRODEX_PRO_SMOKE_OK` with `requestVerified: true`. The tab was returned home.
+- MacBook M4: `ssh m4` timed out at 13:27 UTC (Tailscale: offline). `m4install-0.40.66.sh` and the smoke run once it answers; the result is recorded below when available.
+
 ## Watchdog Stops Repeating Issue Comments 2026-12-16
 
 On the user's request after closing #140 and #145. Their issues and all comments appeared under the maintainer's own account, and #140 had 15 identical hourly comments.
