@@ -119,10 +119,10 @@ async function main() {
     }
     // The report is built from the receipt the failed smoke just wrote, which
     // carries the blocker without carrying any prompt or answer. Filing is
-    // deduplicated by blocker code, so a UI that stays broken keeps adding to
-    // one issue instead of opening a new one every run.
+    // deduplicated by blocker code, and a blocker that already has an open
+    // issue gets nothing more: see reportIssueArgs.
     try {
-      const { stdout } = await run(cli, ["pro", "report-issue", "--cwd", cwd, "--confirm"], { timeout: 2 * 60_000 });
+      const { stdout } = await run(cli, reportIssueArgs(cwd), { timeout: 2 * 60_000 });
       console.log(stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "(filed)");
     } catch (fileError) {
       console.log(`ui_watchdog=file_failed detail=${firstLine(fileError)}`);
@@ -130,6 +130,16 @@ async function main() {
     }
     return 1;
   }
+}
+
+/**
+ * Arguments for filing a broken round trip. --skip-if-open: this runs every
+ * hour, and repeating an unchanged report is noise. Measured 2026-12-14..15,
+ * issue #140 collected 15 identical comments, one per run, for one false
+ * usage_limit. The run's own log line still records every failure.
+ */
+export function reportIssueArgs(cwd) {
+  return ["pro", "report-issue", "--cwd", cwd, "--confirm", "--skip-if-open"];
 }
 
 function firstLine(error) {

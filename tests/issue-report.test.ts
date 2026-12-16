@@ -107,4 +107,18 @@ describe("filing the same failure twice", () => {
     expect(chooseIssueAction([{ number: 7, title: "response_choice_pending: waiting" }], report)).toEqual({ action: "create" });
     expect(chooseIssueAction([], report)).toEqual({ action: "create" });
   });
+  // Measured 2026-12-14..15: the hourly UI watchdog added the same report to
+  // issue #140 fifteen times, one comment per run, while one false usage_limit
+  // stayed unchanged. A scheduled reporter adds nothing by repeating itself.
+  it("files nothing when asked to skip a blocker that already has an open issue", () => {
+    expect(
+      chooseIssueAction([{ number: 7, title: "browser_send_failed: something slightly different" }], report, { skipIfOpen: true })
+    ).toEqual({ action: "skip", number: 7 });
+  });
+
+  it("still opens a new issue under skipIfOpen when nothing about that blocker is open", () => {
+    expect(chooseIssueAction([{ number: 7, title: "response_choice_pending: waiting" }], report, { skipIfOpen: true })).toEqual({
+      action: "create"
+    });
+  });
 });

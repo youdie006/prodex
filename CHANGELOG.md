@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+- The hourly UI watchdog (`scripts/ui-watchdog.mjs --file-issue`) no longer adds a comment to an open issue about the same blocker on every run. Measured 2026-12-14 to 2026-12-15: one false `usage_limit` left issue #140 with 15 identical comments, one per hour, while nothing changed. The watchdog now files with the new `prodex pro report-issue --skip-if-open`, which opens an issue for a blocker that has none open and otherwise files nothing and prints `already open as #N; nothing added (--skip-if-open)`. The watchdog's log still records every failed run. Without the flag, `report-issue --confirm` still adds to the open issue, as before.
+
 ## 0.40.65
 
 ### Fixed
