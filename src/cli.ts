@@ -218,7 +218,7 @@ async function runInteractiveUi(io: CliIO): Promise<number> {
               : "reachable, not logged in";
         return [
           { label: "repo", value: io.cwd },
-          { label: "model", value: defaults?.model ?? "whatever the ChatGPT UI has selected" },
+          { label: "model", value: defaults?.model ?? defaults?.effort ?? "Pro" },
           { label: "project", value: defaults?.project ?? "none pinned" },
           { label: "browser", value: browser }
         ];
@@ -661,7 +661,7 @@ repo: ${cwd}
    ${cli} pro browser login --virtual-display${sourceCliOption}  # no window anywhere (needs Xvfb: sudo apt install -y xvfb x11-xkb-utils xauth)
    ${cli} pro browser login --minimized${sourceCliOption}  # no install; keeps the window minimized
    Not --headless: Cloudflare rejects headless browsers, so ChatGPT never loads in one.
-   Pin per-repo defaults first - otherwise sends silently use whatever the ChatGPT UI last had selected:
+   Sends select Pro unless you pin another model or effort; pin a project per repo:
    ${cli} pro browser projects${sourceCliOption}  # read-only: exact sidebar project names
    ${cli} setup --cwd ${quotedCwd} --model Pro --project "your-project"  # every ask: Pro (20-minute timeout) inside that project
    cd ${quotedCwd}

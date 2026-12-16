@@ -162,11 +162,14 @@ describe("pro browser ask persistence", () => {
       stderr: () => {}
     });
 
+    // On Pro, the default every send now gets: the smoke checks the path a
+    // consult takes, not whatever step the shared picker was left on.
     expect(sendChatGptPromptMock).toHaveBeenCalledWith({
       port: 65530,
       prompt: "This is a one-time prodex smoke test. Reply exactly: PRODEX_PRO_SMOKE_OK",
       timeoutMs: 123,
       newChat: true,
+      model: "Pro",
       onProgress: expect.any(Function)
     });
     expect(JSON.parse(out.join("\n"))).toEqual(
@@ -640,6 +643,7 @@ describe("pro browser ask persistence", () => {
       prompt: "This is a one-time prodex smoke test. Reply exactly: PRODEX_PRO_SMOKE_OK",
       timeoutMs: 10,
       newChat: true,
+      model: "Pro",
       onProgress: expect.any(Function)
     });
     await expect(readdir(path.join(launcherCwd, ".bridge"))).rejects.toThrow();
@@ -770,7 +774,11 @@ describe("pro browser ask persistence", () => {
     expect(latestNextLine).not.toContain("prodex pro browser login");
   });
 
-  it("warns when a send has no model selection (no flag, no saved default)", async () => {
+  // Until 2026-12-16 a send that named nothing, from a repo with nothing saved,
+  // ran on whatever step the shared picker held and only warned about it
+  // (model_selection_warning). The M3 browser sat on "6.2 Sol - Instant", so
+  // such a consult was answered by Instant. It now selects Pro.
+  it("selects Pro when a send names no model and nothing is saved", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "prodex-pro-send-"));
     sendChatGptPromptMock.mockResolvedValue({
       url: "https://chatgpt.com/c/x",
@@ -785,22 +793,15 @@ describe("pro browser ask persistence", () => {
       stdout: () => {},
       stderr: (line) => stderrLines.push(line)
     });
-    // Runtime nudge...
-    expect(stderrLines.join("\n")).toMatch(/model_selection_warning/);
-    expect(stderrLines.join("\n")).toContain("prodex setup --model Pro");
-    // ...and the persisted consult records it for MCP/agent consumers.
-    const latest: string[] = [];
-    await runCli(["pro", "latest"], { cwd, stdout: (line) => latest.push(line), stderr: () => {} });
-    expect(latest.join("\n")).toMatch(/model_selection_warning/);
+    expect(sendChatGptPromptMock).toHaveBeenLastCalledWith(expect.objectContaining({ model: "Pro" }));
+    expect(stderrLines.join("\n")).not.toMatch(/model_selection_warning/);
 
-    // An explicit selection silences it.
-    const quiet: string[] = [];
-    await runCli(["pro", "browser", "ask", "--effort", "높음", "Review this"], {
-      cwd,
-      stdout: () => {},
-      stderr: (line) => quiet.push(line)
-    });
-    expect(quiet.join("\n")).not.toMatch(/model_selection_warning/);
+    // An explicit effort still replaces it, as a saved Pro default would be.
+    await runCli(["pro", "browser", "ask", "--effort", "높음", "Review this"], { cwd, stdout: () => {}, stderr: () => {} });
+    const last = sendChatGptPromptMock.mock.lastCall?.[0] as { model?: string; effort?: string };
+    expect(last.model).toBeUndefined();
+    expect(last.effort).toBe("높음");
+    sendChatGptPromptMock.mockReset();
   });
 
   it("defaults the send timeout to 15 minutes when the effective model is Pro", async () => {
@@ -818,11 +819,14 @@ describe("pro browser ask persistence", () => {
     await runCli(["pro", "browser", "ask", "--model", "Pro", "p"], { cwd, stdout: () => {}, stderr: () => {} });
     expect(sendChatGptPromptMock).toHaveBeenLastCalledWith(expect.objectContaining({ timeoutMs: 1_200_000 }));
 
-    // No model flag and no saved default: the UI's current model is unknown
-    // and may well be Pro, so the budget is 5 minutes rather than 90s. Field
-    // failure: repos without saved defaults chronically hit "Timed out after
-    // 90000ms" on ordinary consults.
+    // No model flag and no saved default: the send selects Pro, so it gets
+    // Pro's budget too.
     await runCli(["pro", "browser", "ask", "p"], { cwd, stdout: () => {}, stderr: () => {} });
+    expect(sendChatGptPromptMock).toHaveBeenLastCalledWith(expect.objectContaining({ timeoutMs: 1_200_000 }));
+
+    // Any other selection gets 5 minutes rather than 90s. Field failure: the
+    // 90s guess chronically hit "Timed out after 90000ms" on ordinary consults.
+    await runCli(["pro", "browser", "ask", "--effort", "즉시", "p"], { cwd, stdout: () => {}, stderr: () => {} });
     expect(sendChatGptPromptMock).toHaveBeenLastCalledWith(expect.objectContaining({ timeoutMs: 300_000 }));
 
     await runCli(["pro", "browser", "ask", "--model", "Pro", "--timeout-ms", "1234", "p"], { cwd, stdout: () => {}, stderr: () => {} });
@@ -836,7 +840,7 @@ describe("pro browser ask persistence", () => {
   it("tells the caller the answer budget it settled on", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "prodex-pro-send-"));
     sendChatGptPromptMock.mockResolvedValue({ url: "https://chatgpt.com/c/x", title: "ChatGPT", answer: "ok", modelHints: [], warnings: [] });
-    for (const args of [["--model", "Pro"], [], ["--model", "Pro", "--timeout-ms", "1234"]]) {
+    for (const args of [["--model", "Pro"], [], ["--effort", "즉시"], ["--model", "Pro", "--timeout-ms", "1234"]]) {
       const reported: number[] = [];
       await runCli(["pro", "browser", "ask", ...args, "p"], {
         cwd,
@@ -847,7 +851,7 @@ describe("pro browser ask persistence", () => {
       const sentWith = (sendChatGptPromptMock.mock.lastCall?.[0] as { timeoutMs?: number }).timeoutMs;
       expect(reported).toEqual([sentWith]);
     }
-    expect(sendChatGptPromptMock.mock.calls.map((call) => (call[0] as { timeoutMs?: number }).timeoutMs)).toEqual([1_200_000, 300_000, 1234]);
+    expect(sendChatGptPromptMock.mock.calls.map((call) => (call[0] as { timeoutMs?: number }).timeoutMs)).toEqual([1_200_000, 1_200_000, 300_000, 1234]);
     sendChatGptPromptMock.mockReset();
   });
 
@@ -1558,7 +1562,7 @@ describe("pro browser ask persistence", () => {
         // The send passed no model flag and this repo has no saved default, so
         // the model-selection nudge is recorded alongside the send warning. An
         // answer that names no model is the normal case and is not a warning.
-        warnings: ["model hint observed", expect.stringContaining("model_selection_warning")]
+        warnings: ["model hint observed"]
       })
     );
     const result = JSON.parse(await readFile(path.join(cwd, ".bridge", "results", `${taskId}.json`), "utf8")) as {
@@ -3025,7 +3029,7 @@ describe("pro browser ask model/project selection", () => {
     expect(payload.thread).toBe("https://chatgpt.com/c/json");
     expect(payload.answer).toBe("json answer");
     expect(payload.session_key).toBe("codex-thread-json");
-    expect(payload.warnings).toEqual([expect.stringContaining("model_selection_warning")]);
+    expect(payload.warnings).toEqual([]);
   });
 
   it("starts an ordinary consult in a fresh chat while keeping the default project", async () => {

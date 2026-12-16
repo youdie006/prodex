@@ -311,9 +311,18 @@ describe("browser selection defaults", () => {
     expect(updated.browser_defaults).toEqual({ model: "Pro", effort: "높음" });
   });
 
-  it("returns undefined defaults when no config exists", async () => {
+  // Measured 2026-12-16: with nothing saved, a send ran on whatever step the
+  // shared picker was left on. The M3 browser sat on "6.2 Sol - Instant", so a
+  // consult that named nothing would have been answered by Instant.
+  it("selects Pro when no config exists", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "prodex-config-"));
-    expect(await loadBrowserDefaults(cwd)).toBeUndefined();
+    expect(await loadBrowserDefaults(cwd)).toEqual({ model: "Pro" });
+  });
+
+  it("selects Pro next to a saved project that names no model or effort", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "prodex-config-"));
+    await writeLocalConfig(cwd, { token: "test-token", browserDefaults: { project: "Codex" } });
+    expect(await loadBrowserDefaults(cwd)).toEqual({ project: "Codex", model: "Pro" });
   });
 
   it("reads persisted defaults best-effort", async () => {
