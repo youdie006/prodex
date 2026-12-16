@@ -103,7 +103,7 @@ import {
   sourceAwareResultMessage,
   sourceAwareSetupMessage
 } from "./cli-shared.js";
-import { getTokenExpiryStatus, loadBrowserDefaults, loadLocalConfig } from "./config.js";
+import { BUILT_IN_BROWSER_SELECTION, getTokenExpiryStatus, loadBrowserDefaults, loadLocalConfig, loadSavedBrowserDefaults } from "./config.js";
 import { sendPacingMarkerPath, withBrowserSendLock } from "./browser-send-lock.js";
 import { blockerCause, buildBlockerReport, CATCH_ALL_CODES, type BlockerConsult } from "./blocker-report.js";
 import { isChatGptConversationUrl, projectIdFromSidebar, resolveContinuationThread } from "./continue-thread.js";
@@ -157,9 +157,17 @@ export async function runChatgptCommand(rest: string[], io: CliIO): Promise<numb
       const targetStore = new BridgeStore(targetCwd);
       const sourceCli = resolveOptionalFileFlag(io.cwd, chatgptArgs, "--source-cli");
       const port = resolveCdpPort(readPortFlag(chatgptArgs, "--port"));
-      // 5 minutes: the smoke runs on whatever effort the picker holds, and on a
-      // high one the 90 s it had timed out (six watchdog reports on issue #4).
+      // 5 minutes: the smoke runs on the reasoning selection a send gets (Pro
+      // unless the repo or PRODEX_DEFAULT_* names another), and on a high
+      // effort the 90 s it had timed out (six watchdog reports on issue #4).
       const timeoutMs = readPositiveIntegerFlag(chatgptArgs, "--timeout-ms") ?? 300000;
+      // Only the reasoning axes: a smoke never enters a project, so it cannot
+      // land in someone's project chat. A config that cannot be read falls back
+      // to the built-in selection rather than stopping the check of the browser.
+      const smokeSelection = resolveSelectionAxes({
+        explicit: {},
+        defaults: await loadBrowserDefaults(targetCwd).catch(() => ({ ...BUILT_IN_BROWSER_SELECTION }))
+      });
       const commandOptions = {
         ...(readFlag(chatgptArgs, "--cwd") ? { cwd: targetCwd } : {}),
         ...(readFlag(chatgptArgs, "--port") ? { port } : {})
@@ -216,6 +224,9 @@ export async function runChatgptCommand(rest: string[], io: CliIO): Promise<numb
             // A fresh chat: without it the smoke prompt landed in whatever
             // conversation was open (measured 2026-10-08).
             newChat: true,
+            ...(smokeSelection.model !== undefined ? { model: smokeSelection.model } : {}),
+            ...(smokeSelection.proMode !== undefined ? { proMode: smokeSelection.proMode } : {}),
+            ...(smokeSelection.effort !== undefined ? { effort: smokeSelection.effort } : {}),
             onProgress: createBrowserSendProgressPrinter(io.stderr)
           })
         );
@@ -1632,9 +1643,8 @@ export async function runAskProCommand(
     });
     // Pro reasoning routinely runs 6-20 minutes; 15 min was still cutting long
     // answers off (field report), so a Pro selection defaults to 20 minutes.
-    // With NO model selection at all (no flag, no saved default) the UI's
-    // current model is unknown and may be Pro, so the floor is 5 minutes: the
-    // old 90s guess made repos without saved defaults time out on ordinary
+    // That includes a send with no flag and nothing saved, which selects Pro.
+    // Any other selection gets 5 minutes: the old 90s guess timed out ordinary
     // consults (observed in several field sessions).
     const defaultBrowserTimeoutMs = effectiveProSelection ? 1_200_000 : 300_000;
     const browserTimeoutMs = hasSendMode
@@ -1864,18 +1874,11 @@ export async function runAskProCommand(
         throw new Error(formatBlockedConsultRecordedMessage(message, task.id, sourceCli, { cwd: targetCwd }));
       }
       const answerArtifactText = formatProConsultArtifact(consult);
+      // A send always selects something now: with no flag and nothing saved it
+      // selects Pro (BUILT_IN_BROWSER_SELECTION), so the old
+      // model_selection_warning for "whatever the ChatGPT UI last had selected"
+      // can no longer happen.
       const persistenceWarnings = [...consult.warnings];
-      // A send with no model selection at all (no per-ask flag, no saved
-      // default) silently uses whatever the ChatGPT UI last had selected -
-      // after the 2026-07 update reset that to Medium, consults meant for Pro
-      // quietly ran on a mid-tier model. Warn loudly and record it.
-      if (!selectionModel && !selectionProMode && !selectionEffort) {
-        persistenceWarnings.push(
-          "model_selection_warning: no model/effort was selected for this send (no per-ask flag, no saved default), so it used whatever the ChatGPT UI last had selected" +
-            (consult.modelSlug ? ` - it answered as "${consult.modelSlug}"` : "") +
-            ". Pin one with `prodex setup --model Pro` or pass --model/--effort."
-        );
-      }
       // Where the answer actually IS, checked rather than assumed: the project
       // id the composer bound to before typing, against the project the
       // answered thread belongs to. The requested name is intent - a send that
@@ -3802,12 +3805,15 @@ export async function printProductCheck(store: BridgeStore, io: CliIO, args: str
     }
   }
 
-  // Resolve the exact same effective defaults as a browser send. A failed
-  // defaults read is selection state we cannot prove, not "no defaults".
-  let savedDefaults: Awaited<ReturnType<typeof loadBrowserDefaults>>;
+  // Resolve the saved defaults a browser send reads (repo config, then
+  // PRODEX_DEFAULT_*). The built-in Pro a send falls back to is not verified
+  // here: nobody saved it, and checking it would open the picker on every
+  // check. A failed read is selection state we cannot prove, not evidence that
+  // no defaults exist.
+  let savedDefaults: Awaited<ReturnType<typeof loadSavedBrowserDefaults>>;
   let browserDefaultsLoadError: unknown;
   try {
-    savedDefaults = await loadBrowserDefaults(configCwd);
+    savedDefaults = await loadSavedBrowserDefaults(configCwd);
     if (savedDefaults) io.stdout(`browser_defaults: ${formatBrowserDefaults(savedDefaults)}`);
   } catch (error) {
     browserDefaultsLoadError = error;

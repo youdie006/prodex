@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { detectChatGptBlocker, sendChatGptPrompt } from "../src/chatgpt-browser.js";
+import { chatGptProUsageNoticeAcknowledgeExpression, detectChatGptBlocker, sendChatGptPrompt } from "../src/chatgpt-browser.js";
 
 // Measured on WSL (2026-12-15): with Pro selected, pressing Enter did not post
 // the prompt. ChatGPT opened a modal instead and held the prompt until it was
@@ -16,10 +16,35 @@ import { detectChatGptBlocker, sendChatGptPrompt } from "../src/chatgpt-browser.
 const thread = "https://chatgpt.com/c/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const NOTICE_TEXT = "Pro consumes usage faster\nPro consumes usage faster\nPro thinks more to help with challenging tasks, so you may reach your usage limit sooner.\nAdjust effort\nGot it\nClose dialog";
 
+// Measured on the MacBook M4 (2026-12-16), whose ChatGPT renders in Korean:
+// the same notice, translated. 0.40.65 stopped the send as usage_limit 6 s
+// after Enter, because "사용 한도" (usage limit) is in it and only the English
+// wording was set aside, and it could not press the Korean "Got it" either.
+//   heading   "Pro는 사용 한도를 더 빠르게 소진합니다"
+//   paragraph "Pro는 어려운 작업을 도와주기 위해 더 많이 생각하므로 사용 한도에 더 빨리
+//              도달할 수 있습니다."
+//   buttons   "추론 수준 조정", "알겠습니다", "대화 상자 닫기"
+const KOREAN_NOTICE_TEXT =
+  "Pro는 사용 한도를 더 빠르게 소진합니다\nPro는 사용 한도를 더 빠르게 소진합니다\nPro는 어려운 작업을 도와주기 위해 더 많이 생각하므로 사용 한도에 더 빨리 도달할 수 있습니다.\n추론 수준 조정\n알겠습니다\n대화 상자 닫기";
+const KOREAN_NOTICE_BUTTONS = ["추론 수준 조정", "알겠습니다", "대화 상자 닫기"];
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  delete (globalThis as { document?: unknown }).document;
 });
+
+// Runs the acknowledge expression against one open dialog and reports which
+// buttons it pressed.
+function acknowledgeIn(dialogText: string, buttonLabels: string[]): { result: string; pressed: string[] } {
+  const pressed: string[] = [];
+  const buttons = buttonLabels.map((label) => ({ innerText: label, click: () => pressed.push(label) }));
+  (globalThis as { document?: unknown }).document = {
+    querySelectorAll: (selector: string) => (selector.includes("dialog") ? [{ innerText: dialogText, querySelectorAll: () => buttons }] : [])
+  };
+  const result = (0, eval)(chatGptProUsageNoticeAcknowledgeExpression()) as string;
+  return { result, pressed };
+}
 
 describe("the Pro usage notice", () => {
   it("is not a usage limit", () => {
@@ -29,6 +54,23 @@ describe("the Pro usage notice", () => {
   it("leaves a reached limit detected", () => {
     expect(detectChatGptBlocker("You've reached your usage limit for Pro. Your limit resets at 4:00 PM.")).toMatchObject({ code: "usage_limit" });
     expect(detectChatGptBlocker(`${NOTICE_TEXT}\nYou've hit your usage limit.`)).toMatchObject({ code: "usage_limit" });
+  });
+
+  it("is not a usage limit in Korean either", () => {
+    expect(detectChatGptBlocker(KOREAN_NOTICE_TEXT, KOREAN_NOTICE_BUTTONS)).toBeUndefined();
+  });
+
+  it("leaves a reached limit detected next to the Korean notice", () => {
+    expect(detectChatGptBlocker(`${KOREAN_NOTICE_TEXT}\n사용 한도에 도달했습니다.`)).toMatchObject({ code: "usage_limit" });
+  });
+
+  it("is pressed through its own acknowledge button, in English or Korean", () => {
+    expect(acknowledgeIn(NOTICE_TEXT, ["Adjust effort", "Got it", "Close dialog"])).toEqual({ result: "acknowledged", pressed: ["Got it"] });
+    expect(acknowledgeIn(KOREAN_NOTICE_TEXT, KOREAN_NOTICE_BUTTONS)).toEqual({ result: "acknowledged", pressed: ["알겠습니다"] });
+  });
+
+  it("leaves any other dialog alone", () => {
+    expect(acknowledgeIn("Share link\nCopy link\n알겠습니다", ["Copy link", "알겠습니다"])).toEqual({ result: "absent", pressed: [] });
   });
 
   it("is acknowledged when it holds the prompt, and the send completes", async () => {

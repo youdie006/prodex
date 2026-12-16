@@ -1360,8 +1360,10 @@ export interface PickerSelectionPlan {
  * top step; once it moved to Instant the same command failed.
  *
  * Pro stopped being a model and became that top step, but it is the pinned
- * default in every repo configured before the change, so it is honoured where
- * it now lives rather than failing every one of them - out loud.
+ * default in every repo configured before the change, and prodex's own default
+ * since 2026-12-16, so it is honoured where it now lives without a warning: the
+ * request lands where it was meant. Any other step named as a model, and Pro
+ * overridden by an explicit effort, still say so.
  */
 export function pickerSelectionPlan(input: { model?: string; effort?: string }): PickerSelectionPlan {
   const plan: PickerSelectionPlan = {};
@@ -1369,7 +1371,7 @@ export function pickerSelectionPlan(input: { model?: string; effort?: string }):
   if (input.effort !== undefined) plan.sliderLabel = input.effort;
   else if (modelAsEffort !== undefined) plan.sliderLabel = modelAsEffort;
   if (input.model !== undefined && modelAsEffort === undefined) plan.modelLabel = input.model;
-  if (modelAsEffort !== undefined) {
+  if (modelAsEffort !== undefined && !(modelAsEffort === "Pro" && input.effort === undefined)) {
     plan.warning =
       `model_is_now_an_effort: ChatGPT's picker lists ${input.model!.trim()} as an effort step, not a model, so --model ${input.model} was ` +
       (input.effort === undefined
@@ -1526,15 +1528,19 @@ export function detectChatGptBlocker(
 // effort" and "Got it", and held the prompt until it was acknowledged. It warns
 // about a limit nobody has reached; its "usage limit" stopped a send as
 // usage_limit. Only that measured wording is removed before the limit test, so
-// a reached limit on the same page is still reported.
-const CHATGPT_PRO_USAGE_NOTICE_TEXT = /pro consumes usage faster|you may reach your usage limit sooner/gi;
+// a reached limit on the same page is still reported. A Korean-language ChatGPT
+// shows it translated (measured on the MacBook M4, 2026-12-16): "Pro는 사용 한도를
+// 더 빠르게 소진합니다" / "... 사용 한도에 더 빨리 도달할 수 있습니다." with
+// "추론 수준 조정" and "알겠습니다".
+const CHATGPT_PRO_USAGE_NOTICE_TEXT =
+  /pro consumes usage faster|you may reach your usage limit sooner|사용\s*한도를\s*더\s*빠르게\s*소진합니다|사용\s*한도에\s*더\s*빨리\s*도달할\s*수\s*있습니다/gi;
 
 function withoutProUsageNotice(text: string): string {
   return text.replace(CHATGPT_PRO_USAGE_NOTICE_TEXT, " ");
 }
 
 /**
- * Presses "Got it" on the Pro usage notice when it is open, which is how
+ * Presses "Got it" ("알겠습니다" in Korean) on the Pro usage notice when it is open, which is how
  * ChatGPT lets a held prompt go. Returns "acknowledged", "absent", or
  * "no_button". A synthetic click is enough here (measured 2026-12-15); the
  * submit button is different and needs a real mouse event.
@@ -1542,10 +1548,10 @@ function withoutProUsageNotice(text: string): string {
 export function chatGptProUsageNoticeAcknowledgeExpression(): string {
   return `(() => {
     const dialog = [...document.querySelectorAll('[role="dialog"]')]
-      .find((node) => /pro consumes usage faster/i.test(node.innerText || ""));
+      .find((node) => /pro consumes usage faster|사용\\s*한도를\\s*더\\s*빠르게\\s*소진/i.test(node.innerText || ""));
     if (!dialog) return "absent";
     const button = [...dialog.querySelectorAll("button")]
-      .find((node) => (node.innerText || "").trim().toLowerCase() === "got it");
+      .find((node) => /^(?:got it|알겠습니다)$/i.test((node.innerText || "").trim()));
     if (!button) return "no_button";
     button.click();
     return "acknowledged";

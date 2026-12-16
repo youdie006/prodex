@@ -33,15 +33,15 @@ describe("what a picker selection should drive", () => {
     });
   });
 
-  it("reads --model Pro as the effort it now is, and says so", () => {
+  it("reads --model Pro as the effort it now is, without a warning", () => {
     // Pro stopped being a model and became the slider's top step, but it is the
-    // pinned default in every repo set up before that. Failing them all is worse
-    // than honouring the request where it now lives.
+    // pinned default in every repo set up before that, and since 2026-12-16 it
+    // is prodex's own default. The request lands where the caller meant it, so
+    // warning about it on every send was noise.
     const plan = pickerSelectionPlan({ model: "Pro" });
     expect(plan.sliderLabel).toBe("Pro");
     expect(plan.modelLabel).toBeUndefined();
-    expect(plan.warning).toMatch(/pro/i);
-    expect(plan.warning).toMatch(/effort/i);
+    expect(plan.warning).toBeUndefined();
   });
 
   it("lets an explicit effort win over that reinterpretation", () => {
