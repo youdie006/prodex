@@ -83,7 +83,10 @@ On the user's request after closing #140 and #145. Their issues and all comments
 - Publish run 49661343601: all 7 jobs succeeded on the first try. The npm registry shows `0.40.65`.
 - Installed: WSL host, M3 and Mac mini report `0.40.65`. The maintainer checkout used by the watchdog is at `bcb60e9` and built.
   - No long-running host prodex process needed a restart.
-  - MacBook M4 is still `0.40.51` (offline).
+  - MacBook M4: installed 2026-12-16 09:58 UTC.
+    - The first attempt at 09:53 failed. npm answered `ETARGET` ("No matching version found for @youdie006/prodex@0.40.65") from stale cached metadata, although the registry is `registry.npmjs.org`.
+    - The retry used `--prefer-online`, and npm then saw `0.40.65`.
+    - The antigravity runtime copy behind `~/.local/bin/prodex` and the `/opt/homebrew` global copy both report `0.40.65`, and `prodex mcp` answers `initialize` as `0.40.65`. M4 had been on `0.40.51`.
 - Live check on the WSL host at 22:42 UTC with 0.40.65 (`ask --new-chat --model Pro`):
   - The notice opened after Enter and was pressed. The answer was `PRODEX_PRO_SMOKE_OK` with `pro_usage_notice_acknowledged`.
   - The watchdog prompt the notice had been holding since 22:17 was not sent.
