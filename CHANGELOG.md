@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- On a ChatGPT that shows its interface in Korean, a Pro send still stopped as `usage_limit` within seconds although no limit had been reached, and its prompt was never sent. Measured 2026-12-16 on the MacBook M4 with 0.40.65: ChatGPT showed the Pro usage notice translated ("Pro는 사용 한도를 더 빠르게 소진합니다" / "Pro는 어려운 작업을 도와주기 위해 더 많이 생각하므로 사용 한도에 더 빨리 도달할 수 있습니다.", buttons "추론 수준 조정" and "알겠습니다"), and the send stopped 6 seconds after Enter on the "사용 한도" (usage limit) in it. 0.40.64 and 0.40.65 set aside and pressed only the English notice. The blocker scan now also sets aside the Korean wording, a reached limit on the same page is still reported, and prodex presses "알겠습니다" the same way it presses "Got it", which sends the held prompt; the result carries `pro_usage_notice_acknowledged`.
+
 ### Changed
 - The hourly UI watchdog (`scripts/ui-watchdog.mjs --file-issue`) no longer adds a comment to an open issue about the same blocker on every run. Measured 2026-12-14 to 2026-12-15: one false `usage_limit` left issue #140 with 15 identical comments, one per hour, while nothing changed. The watchdog now files with the new `prodex pro report-issue --skip-if-open`, which opens an issue for a blocker that has none open and otherwise files nothing and prints `already open as #N; nothing added (--skip-if-open)`. The watchdog's log still records every failed run. Without the flag, `report-issue --confirm` still adds to the open issue, as before.
 
