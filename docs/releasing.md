@@ -34,6 +34,25 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Watchdog Stops Repeating Issue Comments 2026-12-16
+
+On the user's request after closing #140 and #145. Their issues and all comments appeared under the maintainer's own account, and #140 had 15 identical hourly comments.
+
+- Main PR #148 (`fix/watchdog-no-repeat-comments`, `b30d1a1`, merge `b0afab6`).
+  - `prodex pro report-issue --skip-if-open` files nothing when an issue about the same blocker code is open.
+  - `scripts/ui-watchdog.mjs` passes the flag through `reportIssueArgs()`.
+  - Verification:
+    - The new tests failed first.
+    - `npm run typecheck` and `npm run release:verify` passed.
+    - Full suite: 167 files, 2068 passed, 3 skipped.
+    - CI passed all 7 checks.
+- Not released to npm. The hourly watchdog runs the maintainer checkout (`~/.local/share/prodex-maint/repo`), not the npm install, so that checkout was moved to `b0afab6` and built.
+  - Its script loads.
+  - `reportIssueArgs()` returns `... --confirm --skip-if-open`.
+  - `pro report-issue --help` lists the flag.
+  - The cron entry is unchanged.
+- Not yet exercised live. The next failed round trip on a blocker that already has an open issue will show `already open as #N; nothing added (--skip-if-open)` in `~/.local/state/prodex-watchdog.log`.
+
 ## Late Pro Usage Notice Fix, Container Swaps and Release 0.40.65 2026-12-15
 
 **What 0.40.64 missed**
