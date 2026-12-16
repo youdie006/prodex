@@ -76,7 +76,10 @@ Released on the user's go-ahead ("전부 진행"): merge on green CI, port and s
   - Rerunning the failed job passed, and the publish job then succeeded. The npm registry shows `0.40.66`.
 - Installed: WSL host, M3 and Mac mini report `0.40.66`. The maintainer checkout used by the watchdog is at `3b0c089` and built.
 - Live check on the WSL host with 0.40.66 (`pro browser smoke`, no flags): it applied `model=Pro`, the notice was pressed, and the answer was `PRODEX_PRO_SMOKE_OK` with `requestVerified: true`. The tab was returned home.
-- MacBook M4: `ssh m4` timed out at 13:27 UTC (Tailscale: offline). `m4install-0.40.66.sh` and the smoke run once it answers; the result is recorded below when available.
+- MacBook M4: `ssh m4` timed out at 13:27 UTC (Tailscale: offline), then answered intermittently from 13:37 UTC.
+  - An install over ssh was cut off mid-run, so the install and the live check ran detached on the M4 (`nohup`, `prodex-maint/m4inst-local-0.40.66.sh` and `m4smoke-local.sh`) and their logs were read afterwards.
+  - The antigravity runtime copy behind `~/.local/bin/prodex` and the `/opt/homebrew` copy both report `0.40.66`, and `prodex mcp` answers `initialize` as `0.40.66`.
+  - Live check on the M4's Korean ChatGPT with 0.40.66 (`pro browser smoke`, no flags): it applied `model=Pro`, the Korean notice was pressed (`pro_usage_notice_acknowledged`), and the answer was `PRODEX_PRO_SMOKE_OK` with `requestVerified: true`. The tab was returned home.
 
 ## Watchdog Stops Repeating Issue Comments 2026-12-16
 
