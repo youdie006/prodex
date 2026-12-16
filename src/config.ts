@@ -308,12 +308,35 @@ export function mergeBrowserDefaultSources(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+/**
+ * The reasoning selection a send gets when neither the repo nor the
+ * PRODEX_DEFAULT_* variables name one. Until 2026-12-16 there was none, and a
+ * send ran on whatever step the shared picker was left on: the M3 browser sat
+ * on "6.2 Sol - Instant", so a consult that named nothing was answered by
+ * Instant. prodex exists to reach Pro, so that is what an unset selection means.
+ */
+export const BUILT_IN_BROWSER_SELECTION: Readonly<Pick<BrowserDefaults, "model">> = Object.freeze({ model: "Pro" });
+
+function withBuiltInSelection(defaults: BrowserDefaults | undefined): BrowserDefaults {
+  if (defaults && (defaults.model !== undefined || defaults.pro_mode !== undefined || defaults.effort !== undefined)) return defaults;
+  return { ...defaults, ...BUILT_IN_BROWSER_SELECTION };
+}
+
+/**
+ * The selection a browser send uses: the saved defaults, and the built-in Pro
+ * when they name no model, pro-mode or effort.
+ */
+export async function loadBrowserDefaults(cwd: string): Promise<BrowserDefaults> {
+  return withBuiltInSelection(await loadSavedBrowserDefaults(cwd));
+}
+
 // Read persisted browser-selection defaults without failing when the local
 // config is absent or unrelated to this cwd (defaults are optional convenience).
 // The repo's config provides the project and, if it names any of them, the
 // reasoning selection; PRODEX_DEFAULT_* env vars are the global fallback so a
-// pinned default project/model applies from any cwd.
-export async function loadBrowserDefaults(cwd: string): Promise<BrowserDefaults | undefined> {
+// pinned default project/model applies from any cwd. `pro browser check`
+// verifies only these: the built-in selection is not something anyone saved.
+export async function loadSavedBrowserDefaults(cwd: string): Promise<BrowserDefaults | undefined> {
   const env = envBrowserDefaults();
   let repo: BrowserDefaults | undefined;
   try {

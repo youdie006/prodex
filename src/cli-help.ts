@@ -87,7 +87,7 @@ Commands:
 
 Save a loopback-only HTTP MCP profile in .bridge/config.local.json. Use --token-ttl-hours before tunnels or ChatGPT Project use.
 
-Optional visible-browser send defaults (applied by \`pro browser ask\` when the matching per-ask flag is omitted):
+Optional visible-browser send defaults (applied by \`pro browser ask\` when the matching per-ask flag is omitted; with no model, pro-mode or effort saved here or in PRODEX_DEFAULT_*, a send selects Pro):
   --model      Composer model by its exact menu label, such as GPT-5.6 Sol. prodex picks the row with the keyboard, and a model the picker does not offer is a warning. A Chat step given as a model (--model Pro) moves the power slider instead
   --pro-mode   Pro sub-mode: 기본 (standard) or 확장 (extended)
   --effort     Reasoning effort: 즉시 / 중간 / 높음 / 매우 높음 / Max / Ultra / Pro. Max and Ultra are rungs of ChatGPT's Work surface and only apply when the browser is already on Work (prodex does not switch to Work for them); every other value is sent on Chat, whose top step is Pro
