@@ -102,12 +102,23 @@ export interface OpenIssueSummary {
  */
 export function chooseIssueAction(
   openIssues: readonly OpenIssueSummary[],
-  report: IssueReport
-): { action: "create" } | { action: "comment"; number: number } {
+  report: IssueReport,
+  options: IssueFilingOptions = {}
+): { action: "create" } | { action: "comment"; number: number } | { action: "skip"; number: number } {
   const code = report.title.split(":")[0]?.trim();
   if (!code) return { action: "create" };
   const existing = openIssues.find((issue) => issue.title.split(":")[0]?.trim() === code);
-  return existing ? { action: "comment", number: existing.number } : { action: "create" };
+  if (!existing) return { action: "create" };
+  return options.skipIfOpen ? { action: "skip", number: existing.number } : { action: "comment", number: existing.number };
+}
+
+export interface IssueFilingOptions {
+  /**
+   * File nothing when an issue about the same blocker is already open. For a
+   * scheduled reporter: measured 2026-12-14..15, the hourly UI watchdog added
+   * the same report to issue #140 fifteen times while nothing changed.
+   */
+  skipIfOpen?: boolean;
 }
 
 /** The repository a report goes to when the caller does not name one. */
@@ -118,7 +129,7 @@ export const PRODEX_ISSUE_REPO = "youdie006/prodex";
  * auth. Shelling out beats storing a token: prodex never asks for one, and
  * whatever `gh` is allowed to do is exactly what this is allowed to do.
  */
-export async function fileGitHubIssue(repo: string, report: IssueReport): Promise<string> {
+export async function fileGitHubIssue(repo: string, report: IssueReport, options: IssueFilingOptions = {}): Promise<string> {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const run = promisify(execFile);
@@ -137,7 +148,8 @@ export async function fileGitHubIssue(repo: string, report: IssueReport): Promis
       ({ stdout }) => JSON.parse(stdout || "[]") as OpenIssueSummary[],
       () => [] as OpenIssueSummary[]
     );
-    const decision = chooseIssueAction(open, report);
+    const decision = chooseIssueAction(open, report, options);
+    if (decision.action === "skip") return `already open as #${decision.number}; nothing added (--skip-if-open)`;
     if (decision.action === "comment") {
       await run("gh", ["issue", "comment", String(decision.number), "--repo", repo, "--body", report.body], { timeout: 60_000 });
       return `commented on existing #${decision.number}`;

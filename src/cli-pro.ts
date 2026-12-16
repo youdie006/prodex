@@ -1101,8 +1101,8 @@ export async function runProCommand(rest: string[], io: CliIO, runCliFn: RunCliF
       return 0;
     }
     if (subcommand === "report-issue") {
-      if (printHelpIfRequested(proArgs, "pro report-issue", io.stdout, printProHelp, { valueFlags: ["--cwd", "--task", "--repo"], booleanFlags: ["--confirm"] })) return 0;
-      assertOnlyOptions(proArgs, "pro report-issue", ["--cwd", "--task", "--repo"], ["--confirm"]);
+      if (printHelpIfRequested(proArgs, "pro report-issue", io.stdout, printProHelp, { valueFlags: ["--cwd", "--task", "--repo"], booleanFlags: ["--confirm", "--skip-if-open"] })) return 0;
+      assertOnlyOptions(proArgs, "pro report-issue", ["--cwd", "--task", "--repo"], ["--confirm", "--skip-if-open"]);
       const targetCwd = resolveCwdFlag(io.cwd, proArgs);
       const targetStore = new BridgeStore(targetCwd);
       const wantedTask = readFlag(proArgs, "--task");
@@ -1135,7 +1135,7 @@ export async function runProCommand(rest: string[], io: CliIO, runCliFn: RunCliF
         return 0;
       }
       const repo = readFlag(proArgs, "--repo") ?? PRODEX_ISSUE_REPO;
-      const filed = await fileGitHubIssue(repo, report);
+      const filed = await fileGitHubIssue(repo, report, { skipIfOpen: proArgs.includes("--skip-if-open") });
       io.stdout(`filed: ${filed}`);
       return 0;
     }

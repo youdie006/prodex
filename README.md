@@ -251,6 +251,7 @@ prodex drives a web UI that changes underneath it, so the tooling assumes it wil
 ```sh
 prodex pro report-issue              # a GitHub issue drafted from the blocked consult's receipt
 prodex pro report-issue --confirm    # files it through gh; the prompt and the answer never travel
+prodex pro report-issue --confirm --skip-if-open  # files nothing if that blocker already has an open issue
 PRODEX_BROWSER_DIAGNOSTICS=1 prodex ask "..."   # leaves a screenshot and a page-shape snapshot in .bridge/diagnostics/
 node scripts/ui-watchdog.mjs         # a real round trip that says ok or broken; --file-issue reports it
 node scripts/ui-watchdog.mjs --canary  # canary first, round trip only when the page changed; cheap enough to run hourly
