@@ -43,7 +43,10 @@ export const PAGE_CANARY_EXPRESSION = `(() => {
       projectRows: rows.length,
       rowsWithLabelAndId: rows.filter((row) => row.hasAttribute("data-app-action-sidebar-project-label") && row.hasAttribute("data-app-action-sidebar-project-id")).length,
       createProject: !!document.querySelector("[data-app-action-sidebar-project-create]"),
-      newChatInButtons: all('button[aria-label^="New chat in "]').length,
+      // Rows that carry their own "New chat in" button. A project group in the
+      // sidebar has one too (measured 2026-12-17), and counting every button
+      // on the page made a healthy sidebar read as broken.
+      newChatInButtons: rows.filter((row) => row.querySelector('button[aria-label^="New chat in "]')).length,
       projectActions: all('button[aria-label^="Project actions for "]').length
     },
     messages: {

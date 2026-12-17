@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- The hourly UI watchdog's page canary (`scripts/page-canary.mjs`, a maintainer tool not in the package) judged a healthy sidebar as `broken: project entry` once ChatGPT showed a group of projects. Measured 2026-12-17 from 08:17 UTC on the WSL host: nine project rows each still had their own "New chat in" button, and the group carried one more, so counting every such button on the page gave ten for nine rows. Every hourly run then judged the page broken and sent a round trip, 15 extra smoke sends on Pro by 23:17 UTC. The canary now counts the project rows that carry their own "New chat in" button.
+
 ## 0.40.66
 
 ### Fixed
