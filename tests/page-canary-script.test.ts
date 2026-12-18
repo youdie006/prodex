@@ -81,6 +81,41 @@ describe("judging the page canary", () => {
     expect(judgePageCanary({ ...unreadable, pageKind: "root" }).status).toBe("ok");
   });
 
+  // Measured 2026-12-17 08:17 UTC onwards on the WSL host: the sidebar grew a
+  // section that groups four projects, and that group carries its own "New
+  // chat in <group>" button. Every one of the nine project rows still had its
+  // own button, but counting every such button on the page gave ten, so each
+  // hourly run judged "project entry" broken and sent a round trip on Pro.
+  it("counts only the project rows' own New chat in buttons, not a project group's", () => {
+    const button = (label: string) => ({ getAttribute: (name: string) => (name === "aria-label" ? label : null) });
+    const rows = Array.from({ length: 9 }, (_, i) => ({
+      hasAttribute: () => true,
+      querySelector: (selector: string) => (selector.includes("New chat in") ? button(`New chat in project ${i}`) : null)
+    }));
+    const newChatIn = [button("New chat in a group"), ...rows.map((row) => row.querySelector("New chat in"))];
+    const projectActions = rows.map((_, i) => button(`Project actions for project ${i}`));
+    const globals = globalThis as { document?: unknown; location?: unknown };
+    globals.document = {
+      documentElement: { getAttribute: () => "5dbec110" },
+      querySelector: (selector: string) => (selector.includes("project-create") ? {} : null),
+      querySelectorAll: (selector: string) =>
+        selector === "[data-app-action-sidebar-project-row]" ? rows
+        : selector.startsWith('button[aria-label^="New chat in "]') ? newChatIn
+        : selector.startsWith('button[aria-label^="Project actions for "]') ? projectActions
+        : []
+    };
+    globals.location = { pathname: "/" };
+    try {
+      const facts = (0, eval)(PAGE_CANARY_EXPRESSION) as PageCanaryFacts;
+      expect(facts.sidebar.projectRows).toBe(9);
+      expect(facts.sidebar.newChatInButtons).toBe(9);
+      expect(judgePageCanary({ ...healthy, sidebar: facts.sidebar }).failures).toEqual([]);
+    } finally {
+      delete globals.document;
+      delete globals.location;
+    }
+  });
+
   it("is a single expression that parses", () => {
     expect(() => new Function(`return ${PAGE_CANARY_EXPRESSION};`)).not.toThrow();
   });
