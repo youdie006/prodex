@@ -34,6 +34,18 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Page Canary Counts Only the Project Rows' Own Buttons 2026-12-19
+
+On the user's go-ahead ("고쳐") after a status check found it.
+
+- From 2026-12-17 08:17 UTC every hourly canary on the WSL host reported `broken: project entry - 10 "New chat in" controls for 9 project rows`, and the watchdog answered each one with a round trip: 15 extra smoke sends on Pro by 23:17 UTC, all answered, no issue filed.
+- A read-only probe of the host tab found 9 project rows, each with its own button. The tenth button belonged to a new sidebar section that groups 4 of the projects, and its name matched no project row, so project entry itself was unaffected.
+- The maintainer's own watch only read the watchdog log's last line (the successful round trip) and did not report the canary verdict. It now reports `canary: broken` lines as NOTICE.
+- Main PR #152 (`fix/canary-project-group-button`, merge `facf79b`): the canary counts the project rows that carry their own `New chat in` button.
+  - The new test failed with `expected 10 to be 9`, then passed. Canary tests 15/15, CI passed all 7 checks.
+  - A read-only run of the fixed canary against the live host tab (separate state file) reported `ok`.
+- Maintainer tool only, so no npm release. The watchdog's maintainer checkout was pulled to `facf79b` and built at 00:11 UTC, before the 00:17 run.
+
 ## Korean Pro Notice, Pro by Default, Container Swaps and Release 0.40.66 2026-12-16
 
 Released on the user's go-ahead ("전부 진행"): merge on green CI, port and swap both containers, publish, install everywhere, then re-test the Pro path on M3 and M4.
