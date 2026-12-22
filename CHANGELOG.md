@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.40.67
 
 ### Fixed
 - A consult with a PNG or JPEG attached stopped as `attachment_upload_timeout` after 2 minutes although the upload had finished, and nothing was sent. ChatGPT now renames an image when its upload completes: measured 2026-12-22 on the WSL host, the chip read `name.png` while uploading and `name.webp` 3 seconds later. prodex kept waiting for the original name. Two consults in the WSL container failed this way the same day. An image now also counts as attached under its `.webp` name, including the `name(3).webp` forms ChatGPT uses for a repeated name.
