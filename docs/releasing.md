@@ -34,6 +34,23 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Image Attachments Renamed to .webp, Container Swaps and Release 0.40.67 2026-12-22
+
+On the user's go-ahead ("수정·교체·발행까지") after the watch reported a blocked consult.
+
+- 03:22 and 03:24 UTC, WSL container: two consults with an image attached (one PNG, one JPEG) stopped as `attachment_upload_timeout`. Nothing was sent.
+- Reproduced on the WSL host with 0.40.66 and a test PNG: the chip read `name.png` while uploading and `name.webp` once done, 3 s later. prodex waited 2 minutes for the original name. The last image consult known to have worked was on 2026-12-07, so the date of ChatGPT's change is not known.
+- Main PR #153 (`9629e7c`, merge `b190c6f`): an image also counts as attached under its `.webp` name. PNG and JPEG were measured; `gif` and `bmp` are included by analogy.
+  - The new tests failed first, then passed. `release:verify` passed.
+  - CI: the macOS Intel job first failed because `npm install` in `smoke:package` was killed by its time limit, after `npm test` had passed. The rerun passed.
+- Container PR #154 (merge `6969a0a`): same diff, applied cleanly. Suite: 186 files, 2432 passed, 30 skipped.
+  - CI: the macOS Intel job was first cancelled at its 45-minute limit during release verification; the cause was not found. The rerun passed.
+- Container swaps to `6969a0a`: WSL image `688bcc344b55` (started 05:03:19 UTC), M3 image `9d668e443511` (started 05:04:11 UTC), both healthy.
+- Release 0.40.67: commit `5e255b0`, tag `v0.40.67`, https://github.com/youdie006/prodex/releases/tag/v0.40.67 (05:12:14 UTC). Publish run 50975759683 passed on the first try. It also carries the page canary fix (#152), which only affects the maintainer tool.
+- Installed: WSL host, M3 and Mac mini report `0.40.67`; the watchdog's maintainer checkout is at `5e255b0` and built.
+- Live checks, one test PNG each: WSL host (0.40.67), WSL container and M3 container all answered `PRODEX_IMAGE_OK` and named the image's pattern. The tabs were returned home. The Mac mini was not tested.
+- MacBook M4: not installed. Tailscale shows it offline for 3 days, so it is still on `0.40.66`, where image attachments fail this way.
+
 ## Page Canary Counts Only the Project Rows' Own Buttons 2026-12-19
 
 On the user's go-ahead ("고쳐") after a status check found it.
