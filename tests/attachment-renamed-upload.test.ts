@@ -30,6 +30,24 @@ describe("attachment state", () => {
     expect(state.present).toEqual(["Makefile"]);
   });
 
+  // Measured 2026-12-22 on the WSL host: a PNG's chip reads "name.png" while it
+  // uploads and turns into "name.webp" the moment it is done. Waiting for the
+  // .png spelling ran out the whole 2 minutes on an upload that took 3 seconds.
+  it("recognizes an image that ChatGPT shows as .webp once it is uploaded", () => {
+    const shown = "Remove figure.webp";
+    for (const name of ["figure.png", "figure.jpg", "figure.jpeg", "figure.PNG"]) {
+      expect(evaluateWithComposerText(attachmentStateExpression([name]), shown).present).toEqual([name]);
+    }
+    expect(evaluateWithComposerText(attachmentStateExpression(["figure.png"]), "Remove figure(3).webp").present).toEqual(["figure.png"]);
+    expect(evaluateWithComposerText(attachmentStateExpression(["figure.png"]), "Remove figure(20261222-032026).webp").present).toEqual(["figure.png"]);
+  });
+
+  it("does not take a .webp for a document or for another image", () => {
+    expect(evaluateWithComposerText(attachmentStateExpression(["figure.pdf"]), "Remove figure.webp").present).toEqual([]);
+    expect(evaluateWithComposerText(attachmentStateExpression(["figure.png"]), "Remove chart.webp").present).toEqual([]);
+    expect(evaluateWithComposerText(attachmentStateExpression(["figure.png", "chart.png"]), "Remove figure.webp").present).toEqual(["figure.png"]);
+  });
+
   it("does not count a different file that only shares the stem", () => {
     const state = evaluateWithComposerText(attachmentStateExpression(["probe.txt"]), "probe-old.txt probe.md");
     expect(state.present).toEqual([]);
