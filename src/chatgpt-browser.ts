@@ -7069,6 +7069,7 @@ export function composerFileInputSelectors(): string[] {
  * IMAGE renders as a blob: thumbnail whose only filename is on the remove
  * button's aria-label ("Remove file 1: cli-banner.png"). Reading innerText
  * alone therefore reported a perfectly good image upload as never accepted.
+ * `present` lists the names as given, however ChatGPT spells them.
  */
 export function attachmentStateExpression(fileNames: string[]): string {
   const namesJson = JSON.stringify(fileNames);
@@ -7096,7 +7097,14 @@ export function attachmentStateExpression(fileNames: string[]): string {
       }
       return false;
     };
-    const present = names.filter((name) => haystack.includes(name) || shownAsRenamed(name));
+    // An image chip reads "stem.png" while it uploads and "stem.webp" once it
+    // is done (measured 2026-12-22), so an image counts under that name too.
+    const spellings = (name) => {
+      const dot = name.lastIndexOf(".");
+      const isImage = dot > 0 && ["png", "jpg", "jpeg", "gif", "bmp"].includes(name.slice(dot + 1).toLowerCase());
+      return isImage ? [name, name.slice(0, dot) + ".webp"] : [name];
+    };
+    const present = names.filter((name) => spellings(name).some((shown) => haystack.includes(shown) || shownAsRenamed(shown)));
     const attachedFiles = [...document.querySelectorAll('input[type="file"]')]
       .reduce((total, el) => total + (el.files ? el.files.length : 0), 0);
     // A visible progressbar means a file is still going up; sending now would

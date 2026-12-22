@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Fixed
+- A consult with a PNG or JPEG attached stopped as `attachment_upload_timeout` after 2 minutes although the upload had finished, and nothing was sent. ChatGPT now renames an image when its upload completes: measured 2026-12-22 on the WSL host, the chip read `name.png` while uploading and `name.webp` 3 seconds later. prodex kept waiting for the original name. Two consults in the WSL container failed this way the same day. An image now also counts as attached under its `.webp` name, including the `name(3).webp` forms ChatGPT uses for a repeated name.
 - The hourly UI watchdog's page canary (`scripts/page-canary.mjs`, a maintainer tool not in the package) judged a healthy sidebar as `broken: project entry` once ChatGPT showed a group of projects. Measured 2026-12-17 from 08:17 UTC on the WSL host: nine project rows each still had their own "New chat in" button, and the group carried one more, so counting every such button on the page gave ten for nine rows. Every hourly run then judged the page broken and sent a round trip, 15 extra smoke sends on Pro by 23:17 UTC. The canary now counts the project rows that carry their own "New chat in" button.
 
 ## 0.40.66
