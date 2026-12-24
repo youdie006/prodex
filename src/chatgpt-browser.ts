@@ -435,8 +435,23 @@ export const CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS =
 // For the same reason it excludes links to conversations, projects and GPTs
 // wherever they are listed: a project's home page lists its conversations in
 // the page body (measured 2026-11-23), and those titles are the user's words.
-export const CHATGPT_BLOCKER_SCAN_EXCLUDED_ANCESTORS =
-  `${CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS},nav,aside,[role="navigation"],a[href*="/c/"],a[href^="/g/"],a[href*="chatgpt.com/g/"]`;
+// The same goes for every other place that shows what the user or the model
+// wrote, all read from live pages on 2026-12-24 (the title, as a button in a
+// saved chat, is the whole sent prompt for the first seconds and stopped that
+// send as permission_required on 2026-12-21):
+export const CHATGPT_BLOCKER_SCAN_EXCLUDED_ANCESTORS = [
+  CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS,
+  'nav,aside,[role="navigation"],a[href*="/c/"],a[href^="/g/"],a[href*="chatgpt.com/g/"]',
+  // The conversation title, plain or as a menu button.
+  'header[data-app-shell-titlebar],[data-chat-title-menu]',
+  // A project's name on its home page.
+  "h1 button",
+  // Suggestion cards on the home page, titled after the user's mail and issues.
+  "[data-dismissible][data-composer-mode]",
+  // The running step's title, the header over the finished steps, and the
+  // screen-reader copy of the answer ("Response complete: ...").
+  "[data-activity-text-slot],[data-turn-disclosure-button],[data-thread-find-skip][aria-live]"
+].join(",");
 // Messages no longer carry data-message-author-role; a turn is a search unit
 // (both attributes measured 2026-11-03). Without them an open "Edit message"
 // editor, a form with a Send button inside the turn, counted as a second
@@ -1662,6 +1677,33 @@ export function chatGptBlockerFromAnswerState(state: {
   blockerButtonLabels?: string[];
 }):ChatGptBrowserStatus["blocker"] | undefined {
   return detectChatGptPageBlocker(state);
+}
+
+// How long a match has to stand while ChatGPT is answering. A page that is
+// answering is not blocked; a match read then was the sent prompt or a progress
+// line each time (2026-11-23, 2026-11-24, 2026-12-21, 2026-12-24), shown in a
+// place the scan did not know yet. A prompt that waits for the user, such as an
+// approval card, is still there after this.
+const BLOCKER_WHILE_ANSWERING_MS = 30_000;
+
+/** The blocker that ends a wait for an answer, judged over successive reads of the page. */
+function createRuntimeBlockerCheck(): (
+  state: Parameters<typeof chatGptBlockerFromAnswerState>[0] & { generating: boolean }
+) => ChatGptBrowserStatus["blocker"] | undefined {
+  let code: string | undefined;
+  let since = 0;
+  return (state) => {
+    const blocker = chatGptBlockerFromAnswerState(state);
+    if (!blocker || !state.generating) {
+      code = undefined;
+      return blocker;
+    }
+    if (blocker.code !== code) {
+      code = blocker.code;
+      since = Date.now();
+    }
+    return Date.now() - since >= BLOCKER_WHILE_ANSWERING_MS ? blocker : undefined;
+  };
 }
 
 /**
@@ -4339,6 +4381,7 @@ export async function recoverChatGptAnswerFromThread(
     // instance) so we read the requested thread, not whatever was open.
     if (!alreadyOnTarget) await navigateIdleChatGptPage(page.page, url);
     const deadline = Date.now() + timeoutMs;
+    const runtimeBlockerCheck = createRuntimeBlockerCheck();
     while (Date.now() < deadline) {
       await sleep(500);
       try {
@@ -4352,7 +4395,7 @@ export async function recoverChatGptAnswerFromThread(
         stableRuns = 0;
         lastAnswer = "";
       }
-      const runtimeBlocker = chatGptBlockerFromAnswerState(state);
+      const runtimeBlocker = runtimeBlockerCheck(state);
       if (runtimeBlocker) throw new ChatGptBrowserBlockerError(runtimeBlocker);
       if (!chatGptUrlsReferToSameTarget(state.url, url)) {
         stableRuns = 0;
@@ -4912,6 +4955,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
 
   const started = Date.now();
   const acceptDeadline = computePromptAcceptanceDeadline(timeoutMs, started);
+  const runtimeBlockerCheck = createRuntimeBlockerCheck();
   let accepted = false;
   let finalState: ChatGptAnswerState | undefined;
   let expandingPolls = 0;
@@ -4925,7 +4969,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       // poll rather than aborting the whole send.
       continue;
     }
-    const runtimeBlocker = chatGptBlockerFromAnswerState(finalState);
+    const runtimeBlocker = runtimeBlockerCheck(finalState);
     if (runtimeBlocker) throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId));
     dbgSend(`accept-poll url=${finalState.url} user=${finalState.userMessageCount} assistant=${finalState.assistantMessageCount} generating=${finalState.generating}`);
     if (requestMatches(finalState)) {
@@ -5035,7 +5079,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       }
       continue;
     }
-    const runtimeBlocker = chatGptBlockerFromAnswerState(finalState);
+    const runtimeBlocker = runtimeBlockerCheck(finalState);
     if (runtimeBlocker) throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId, pinnedThreadUrl));
     if (!pinnedConversationId && Date.now() - started >= PROMPT_DELIVERY_DEADLINE_MS &&
         promptStillLocal(finalState, beforeSubmit.assistantMessageCount)) {
