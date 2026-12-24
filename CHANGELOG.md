@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- A consult whose prompt contained a phrase such as "권한" (permission), "rate limit" or "account verification" could stop its own send as `permission_required` or `usage_limit` within seconds, although ChatGPT had accepted it and went on to answer. The page-blocker scan leaves messages out, but it still read other places that show what the user or the model wrote. Measured 2026-12-24 on the WSL host with 0.40.67: a new chat with such a prompt stopped every time, first on the freshly sent bubble, which carries no message markup for about a second, then on the title of the saved chat, a button that shows the whole prompt for about 4 seconds. On 2026-12-21 a consult in the WSL container was lost this way. The scan now also leaves out the title bar, a project's name on its home page, the home page's suggestion cards (titled after the user's mail and issues), the names of files waiting in the composer, the title of the running step, the header over the finished steps, and the screen-reader copy of the answer. A resting chat whose title contained such a phrase would have refused every later send and `recover` until the tab was moved; that is covered too.
+- While ChatGPT is answering, text that reads as a usage limit no longer stops anything: a limit that stops an answer also ends its generation, and is reported then. Any other page blocker has to stand for 30 seconds before it stops a send, a send queued behind another answer, or a recovery. One matching read used to be enough, and each time that happened in the middle of an answer the text was the user's or the model's. A blocker on a page that is not answering still stops the send at once. A wait that ends earlier says which kind of notice the page showed, and `status` calls an answering tab `response_in_progress`, with the same note.
+- A finished answer is no longer thrown away because the page also shows text that reads as a usage limit or a permission prompt. It is returned with the warning `page_text_beside_answer`, which says which of the two it reads as. `recover` does not stop for either: reading an answer needs no quota and no permission. A login, captcha or Cloudflare page still stops both, because the session was interrupted and the answer may be cut short.
+- The word "권한" alone is no longer read as a permission prompt; a phrase that asks for one ("권한이 필요합니다", "허용할까요?") still is. The word is everywhere in ChatGPT's Korean interface.
+- ChatGPT's own error page ("Something went wrong. Please try again later.") was reported as `usage_limit` with the advice to wait for a reset. It is now `chatgpt_error_page`, in English and Korean, before a send, after it and in `recover`; a send that names no thread leaves that page by itself, as it already did for the page's shorter wording.
+- "Your session has expired" is now recognised as `login_required`; the wait used to run out instead. A title that contains "stop responding" or "stop generating" no longer makes a resting tab look busy.
+- When the dedicated browser has no window, the advice for a login, captcha or Cloudflare stop dropped the instruction to recover a prompt that had already been sent, and said to retry. It now keeps the `recover` command.
+
 ## 0.40.67
 
 ### Fixed
