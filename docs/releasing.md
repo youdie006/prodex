@@ -34,6 +34,35 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## Blocker Scan Read the User's Own Words, Container Swaps and Release 0.40.68 2026-12-24
+
+On the user's go-ahead ("오탐 수정, 감시 보강, 텔레그램 알림 다 해") after a read-only investigation of the consult lost on 2026-12-21.
+
+**Cause**
+- 2026-12-21 06:00 UTC, WSL container: a new-chat consult stopped as `permission_required` 11.4 s after it was created, while ChatGPT went on to answer it. Its prompt held the word "권한" once.
+- Reproduced on 2026-12-24 on the WSL host with 0.40.67: 3 of 3 sends of a one-line prompt with that word stopped. A recorder that replays the scan in the same instant as the build's own read showed the match first in the freshly sent bubble (npm line only), then for about 4 s in the title button of the saved chat, which shows the whole prompt.
+
+**Change**: main PR #155 (`22763ff`, `ed37ad2`, `886a657`, merge `c471144`), container PR #156 (merge `25014f4`). See the changelog for the behaviour.
+- 115 tests in a new file. 22, 19 and 24 of them failed before the three commits.
+- Two rounds of independent review, two reviewers each. The second round reproduced two regressions of the second commit: `recover` missed a Cloudflare check that shows only in the page title, and without a browser window an expired session lost the recovery command. Both are fixed in the third commit.
+- Undoing the change one part at a time in a private copy: one part went unnoticed (the 30 s hold in `recover`). Its test follows in a separate PR.
+- CI: all 7 checks passed on both PRs.
+- Not covered: the logged-in check still reads sidebar chat titles, and a continued send that starts on ChatGPT's error page is still refused.
+
+**Container swaps** to `25014f4`: WSL image `bd0dccb86a91` (healthy 04:22:48 UTC), M3 image `33ec0b4b3e39` (healthy 04:23:55 UTC).
+
+**Release 0.40.68**: commit `97130ac`, tag `v0.40.68`, https://github.com/youdie006/prodex/releases/tag/v0.40.68 (05:35:17 UTC). Publish run 51515983975 passed on the first try.
+- The local `release:verify` failed three times on the maintainer's PC (load 60 to 100 on 8 cores), each time with 1 or 2 different tests at their 30 s limit and nothing else. The last time the two files passed alone (259 tests), followed by typecheck, build, `smoke:package` and `doctor`. The maintainer's release script now does this by itself, only when every failure is a time limit.
+- One of them is a race in the test, not only load: it sent the stop signal once, 50 ms after starting a server.
+- Installed: WSL host, M3 and Mac mini report `0.40.68`; the watchdog's maintainer checkout is at `97130ac` and built.
+- MacBook M4: not installed. It has been offline since about 2026-12-19 and is still on `0.40.66`.
+
+**Live checks**, from temp directories, tabs returned home:
+- WSL host, 0.40.68: the prompt that failed 3 of 3 times on 0.40.67 completed, and so did one with the full phrases "접근 권한이 필요합니다" and "usage limit".
+- WSL container and M3 container, after the swap: a new chat with phrases of three rules in the prompt and in the answer completed, and `recover` returned the answer.
+- WSL host, build of the PR: also a file named after such phrases, a long answer about them with status reads while it ran, a web search, and `recover` from the home page.
+- The Mac mini was not tested.
+
 ## Image Attachments Renamed to .webp, Container Swaps and Release 0.40.67 2026-12-22
 
 On the user's go-ahead ("수정·교체·발행까지") after the watch reported a blocked consult.
