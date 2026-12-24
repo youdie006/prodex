@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- A consult whose prompt contained a phrase such as "권한" (permission), "rate limit" or "account verification" could stop its own send as `permission_required` or `usage_limit` within seconds, although ChatGPT had accepted it and went on to answer. The page-blocker scan leaves messages out, but it still read other places that show what the user or the model wrote. Measured 2026-12-24 on the WSL host with 0.40.67: a new chat with such a prompt stopped every time, first on the freshly sent bubble, which carries no message markup for about a second, then on the title of the saved chat, a button that shows the whole prompt for about 4 seconds. On 2026-12-21 a consult in the WSL container was lost this way. The scan now also leaves out the title bar, a project's name on its home page, the home page's suggestion cards (titled after the user's mail and issues), the titles of running and finished steps, and the screen-reader copy of the answer. A resting chat whose title contained such a phrase would have refused every later send and `recover` until the tab was moved; that is covered too.
+- While ChatGPT is answering, a page blocker now has to stand for 30 seconds before it stops the wait. One matching read used to be enough, and each time that happened in the middle of an answer the text was the user's or the model's. A blocker on a page that is not answering still stops the send at once.
+
 ## 0.40.67
 
 ### Fixed
