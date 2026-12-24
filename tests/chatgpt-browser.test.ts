@@ -3679,7 +3679,7 @@ class FakeDocument {
   }
 
   querySelectorAll(selector: string): FakeElement[] {
-    if (selector === "button,a,[role=\"button\"]" || selector === 'button,[role="button"]') {
+    if (/^button,(?:a,)?\[role="button"\]/.test(selector)) {
       return this.roots.flatMap((root) => root.buttons);
     }
     if (selector.includes("[data-message-author-role]") && selector.includes("[data-content-search-unit-key")) {

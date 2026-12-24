@@ -7,6 +7,7 @@ import {
   detectChatGptBlocker,
   detectChatGptPageBlocker,
   getChatGptBrowserStatus,
+  inferLoggedInLikely,
   recoverChatGptAnswerFromThread,
   sendChatGptPrompt,
   statusExpression
@@ -42,6 +43,9 @@ class El {
       if (own === undefined) return false;
       return value === undefined || (op === "*" ? own.includes(value) : op === "^" ? own.startsWith(value) : own === value);
     });
+  }
+  within(selector: string): boolean {
+    return this.matches(selector);
   }
   private matches(selector: string): boolean {
     return selector.split(",").some((one) => {
@@ -96,7 +100,7 @@ function read(expression: string, title: string, elements: El[]): Scan {
     },
     querySelector: () => null,
     querySelectorAll: (selector: string) =>
-      /^button\b/.test(selector) ? elements.flatMap((el) => el.closest("button") ?? []).filter((el, i, all) => all.indexOf(el) === i) : []
+      /^button\b/.test(selector) ? elements.flatMap((el) => { const control = el.closest("button,a"); return control?.within(selector) ? [control] : []; }).filter((el, i, all) => all.indexOf(el) === i) : []
   };
   const window = { getComputedStyle: () => ({ display: "block", visibility: "visible" }) };
   return vm.runInNewContext(expression, {
@@ -111,6 +115,7 @@ function read(expression: string, title: string, elements: El[]): Scan {
 }
 
 const button = (attrs: Record<string, string>, text: string, ...outer: El[]): El => chain(...outer, new El("button", attrs, text), new El("span", {}, text));
+const link = (text: string, ...outer: El[]): El => chain(...outer, new El("a", { href: "/auth/login" }, text), new El("span", {}, text));
 const titleBar = (): El => new El("header", { "data-app-shell-titlebar": "" });
 
 const USER_OR_MODEL_TEXT: Array<[string, string, () => El]> = [
@@ -138,7 +143,9 @@ const REAL_BLOCKERS: Array<[string, string, () => El[], string]> = [
   ["a limit notice inside the turn", "Chat", () => [chain(new El("div", { "data-turn-transcript": "" }), new El("div", {}, "You've reached the message limit"))], "usage_limit"],
   ["a notice button", "Chat", () => [button({}, "Verify your account")], "permission_required"],
   ["a challenge page titled like its only button", "Verify you are human", () => [button({}, "Verify you are human")], "cloudflare_check"],
-  ["logged-out controls in the title bar", "ChatGPT", () => [button({}, "Log in", titleBar()), button({}, "Sign up for free", titleBar())], "login_required"]
+  ["logged-out controls in the title bar", "ChatGPT", () => [button({}, "Log in", titleBar()), button({}, "Sign up for free", titleBar())], "login_required"],
+  ["logged-out links in the title bar", "ChatGPT", () => [link("Log in", titleBar()), link("Sign up for free", titleBar())], "login_required"],
+  ["Korean logged-out controls in the title bar", "ChatGPT", () => [button({}, "로그인", titleBar()), button({}, "무료로 회원가입", titleBar())], "login_required"]
 ];
 
 describe.each([["statusExpression", statusExpression], ["answerExpression", answerExpression]])("the blocker scan of %s", (_name, expression) => {
@@ -157,6 +164,13 @@ describe.each([["statusExpression", statusExpression], ["answerExpression", answ
   });
 });
 
+it("takes only log-in and sign-up controls for a logged-out page", () => {
+  const sidebar = "New chat\nProjects\nPro";
+  for (const label of ["로그인", "회원 가입", "무료로 회원가입", "무료로 가입", "Log in", "Sign up for free"]) expect(inferLoggedInLikely(sidebar, [label]), label).toBe(false);
+  // "가입" alone is also how a group is joined.
+  for (const label of ["가입", "로그인 오류 정리", "Sign up flow review"]) expect(inferLoggedInLikely(sidebar, [label]), label).toBe(true);
+});
+
 it("reads generation from the page's controls, not from titles that mention it", () => {
   const title = "Why nginx workers stop responding";
   for (const expression of [statusExpression(), answerExpression()]) {
@@ -166,7 +180,9 @@ it("reads generation from the page's controls, not from titles that mention it",
 });
 
 describe("the Korean permission wording", () => {
-  it.each(["계속하려면 권한이 필요합니다", "접근 권한이 없습니다", "권한을 허용해 주세요", "관리자에게 권한을 요청하세요", "접근 권한이 거부되었습니다", "권한 부여가 필요합니다"])("still stops on %s", (text) => {
+  it.each(["계속하려면 권한이 필요합니다", "접근 권한이 없습니다", "권한을 허용해 주세요", "관리자에게 권한을 요청하세요", "접근 권한이 거부되었습니다", "권한 부여가 필요합니다",
+    // Read in ChatGPT's Korean strings on 2026-12-24: a connector card, a label, a command approval.
+    "현재 연결에는 이 요청에 필요한 권한이 포함되어 있지 않습니다.", "접근 권한 필요", "ChatGPT가 이 명령을 실행하도록 허용할까요?"])("still stops on %s", (text) => {
     expect(detectChatGptBlocker(text)?.code).toBe("permission_required");
   });
   it.each(["권한", "권한 구조 검토 중", "프로젝트 권한", "RBAC 권한 모델"])("does not stop on %s", (text) => {
@@ -188,6 +204,7 @@ describe("text that reads as a blocker", () => {
 
   const PERMISSION = "접근 권한이 필요";
   const LIMIT = "You've reached your usage limit";
+  const EXPIRED = "Your session has expired";
   const during = (from: number, to: number, text: string) => (t: number) => (t >= from && t < to ? text : "");
 
   describe("while a send waits for its answer", () => {
@@ -200,7 +217,7 @@ describe("text that reads as a blocker", () => {
 
     it.each([
       ["comes back later", (t: number) => during(0, 20, PERMISSION)(t) || during(40, 60, PERMISSION)(t)],
-      ["is replaced by another one", (t: number) => during(0, 20, PERMISSION)(t) || during(20, 40, LIMIT)(t)]
+      ["is replaced by another one", (t: number) => during(0, 20, PERMISSION)(t) || during(20, 40, EXPIRED)(t)]
     ])("starts counting again when it %s", async (_how, text) => {
       install({ text, answeredAt: 65 });
       expect((await settle(send())).error).toBeUndefined();
@@ -215,9 +232,21 @@ describe("text that reads as a blocker", () => {
     });
 
     it("does not count the time a machine slept", async () => {
-      const page = install({ text: (t) => (t < 2 || (t >= 600 && t < 602) ? LIMIT : ""), answeredAt: 620 });
-      page.sleepAt(2, 598);
+      const page = install({ text: (t) => (t < 5 || (t >= 600 && t < 602) ? PERMISSION : ""), answeredAt: 620 });
+      page.sleepAt(5, 595);
       expect((await settle(send(1_200_000))).error).toBeUndefined();
+    });
+
+    it("never stops the send for a limit while ChatGPT is writing the answer", async () => {
+      // 2026-11-24: a progress line with "model limit" stood until the answer was complete.
+      install({ text: during(2, 60, LIMIT), answeredAt: 60 });
+      expect((await settle(send())).value).toMatchObject({ answer: "the finished answer", warnings: [] });
+    });
+
+    it("stops the send for a limit that ends the generation", async () => {
+      const page = install({ text: during(20, 200, LIMIT), answeredAt: Infinity, answering: (t) => t < 20 });
+      expect((await settle(send())).error?.blocker).toMatchObject({ code: "usage_limit", thread: THREAD });
+      expect(page.lastReadAt).toBeLessThan(23);
     });
 
     it("stops the send at once when ChatGPT is not answering", async () => {
@@ -234,16 +263,39 @@ describe("text that reads as a blocker", () => {
       expect(value?.warnings.join("\n")).toMatch(/^page_text_beside_answer: .*usage_limit/m);
     });
 
+    it("is reported with the answer even when it is gone again before the answer settles", async () => {
+      install({ text: during(8, 9.5, LIMIT), answeredAt: 8 });
+      expect((await settle(send())).value?.warnings.join("\n")).toMatch(/^page_text_beside_answer: .*usage_limit/m);
+    });
+
+    it("waits for a long prompt to be expanded before judging its finished answer", async () => {
+      install({ text: () => LIMIT, answeredAt: 0, collapsedReads: 1 });
+      expect((await settle(send())).value?.answer).toBe("the finished answer");
+    });
+
+    it("says that the page failed to load when it did, not that a limit was reached", async () => {
+      install({ text: () => "", answeredAt: Infinity, body: ERROR_PAGE, bodyAfterEnter: true });
+      const { error } = await settle(send());
+      expect(error?.blocker).toMatchObject({ code: "chatgpt_error_page", retryable: false });
+      expect(error?.blocker.next_step).not.toMatch(/then retry/);
+      expect(error?.blocker.next_step).toMatch(/Do not automatically resend/);
+    });
+
     it("stops the send beside a finished answer when the session was interrupted", async () => {
-      install({ text: (t) => (t >= 8 ? "Your session has expired" : ""), answeredAt: 8 });
+      install({ text: (t) => (t >= 8 ? EXPIRED : ""), answeredAt: 8 });
       expect((await settle(send())).error?.blocker).toMatchObject({ code: "login_required", thread: THREAD });
     });
 
-    it("is named in the time-out when the budget ends before it has stood long enough", async () => {
+    it("is named when the budget ends first, in the time-out or beside the part of the answer that is there", async () => {
       install({ text: () => LIMIT, answeredAt: Infinity });
       const { error } = await settle(send(25_000));
       expect(error?.blocker).toBeUndefined();
       expect(error).toMatchObject({ message: expect.stringMatching(/^Timed out .*usage_limit/), thread: THREAD });
+
+      install({ text: () => LIMIT, answeredAt: Infinity, written: "the first half" });
+      const { value } = await settle(send(25_000));
+      expect(value?.answer).toBe("the first half");
+      expect(value?.warnings.join("\n")).toMatch(/^page_text_beside_answer: .*usage_limit[\s\S]*^answer_incomplete: /m);
     });
   });
 
@@ -253,6 +305,12 @@ describe("text that reads as a blocker", () => {
       expect((await settle(send())).value?.answer).toBe("the finished answer");
     });
 
+    it("is named when the queue time runs out", async () => {
+      install({ text: () => "", answeredAt: 4, resting: { answeringUntil: 60, text: () => PERMISSION } });
+      const { error } = await settle(sendChatGptPrompt({ port: 19333, prompt: "a question", targetUrl: THREAD, timeoutMs: 110_000, busyWaitMs: 9_000 }));
+      expect(error?.blocker).toMatchObject({ code: "response_in_progress", message: expect.stringContaining("permission_required") });
+    });
+
     it("stops the send before anything is typed when nothing is being answered", async () => {
       const page = install({ text: () => "", answeredAt: 4, resting: { answeringUntil: 0, text: () => LIMIT } });
       expect((await settle(send())).error?.blocker?.code).toBe("usage_limit");
@@ -260,63 +318,80 @@ describe("text that reads as a blocker", () => {
     });
   });
 
+  // Reading an answer needs no quota and no permission.
   describe("while an answer is recovered", () => {
     const recover = (timeoutMs = 60_000) => recoverChatGptAnswerFromThread({ port: 19333, targetUrl: THREAD, timeoutMs });
 
-    it("does not stop the recovery when it goes away", async () => {
-      install({ text: during(0, 10, PERMISSION), answeredAt: 12, recovering: true });
-      expect((await settle(recover())).value?.answer).toBe("the finished answer");
-    });
-
-    it("does not hide an answer that is already finished", async () => {
-      install({ text: () => LIMIT, answeredAt: 0, recovering: true, resting: { answeringUntil: 0, text: () => LIMIT } });
+    it.each([PERMISSION, LIMIT])("does not hide a finished answer, and is named beside it: %s", async (text) => {
+      install({ text: () => text, answeredAt: 0, recovering: true, resting: { answeringUntil: 0, text: () => text } });
       const { value, error } = await settle(recover());
       expect(error).toBeUndefined();
+      expect(value).toMatchObject({ answer: "the finished answer" });
       expect(value?.warnings.join("\n")).toMatch(/^page_text_beside_answer: /m);
     });
 
-    it("stops the recovery beside a finished answer when the session was interrupted", async () => {
-      install({ text: () => "Your session has expired", answeredAt: 0, recovering: true });
-      expect((await settle(recover())).error?.blocker).toMatchObject({ code: "login_required", thread: THREAD });
+    it("does not stop the recovery while the thread is still being drawn, or on the page it leaves", async () => {
+      install({ text: () => LIMIT, answeredAt: 3, answering: false, recovering: true, resting: { answeringUntil: 0, text: () => LIMIT, url: ELSEWHERE } });
+      expect((await settle(recover())).value?.answer).toBe("the finished answer");
     });
 
-    it("waits for its turn when the tab is answering another conversation", async () => {
-      install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 60, text: () => PERMISSION } });
-      const elsewhere = THREAD.replace("aaaaaaaa", "cccccccc");
-      const { error } = await settle(recoverChatGptAnswerFromThread({ port: 19333, targetUrl: elsewhere, timeoutMs: 20_000 }));
-      expect(error?.blocker?.code).toBe("response_in_progress");
+    it("leaves an error page elsewhere by opening the thread", async () => {
+      install({ text: () => "", answeredAt: 0, recovering: true, body: ERROR_PAGE, resting: { answeringUntil: 0, text: () => "", url: ELSEWHERE } });
+      expect((await settle(recover())).value?.answer).toBe("the finished answer");
     });
 
-    it("is named when the budget ends before it has stood long enough", async () => {
-      install({ text: () => LIMIT, answeredAt: Infinity, recovering: true });
-      expect((await settle(recover(20_000))).error?.blocker).toMatchObject({ code: "still_generating", message: expect.stringContaining("usage_limit") });
-    });
-
-    it("stops the recovery at once when nothing is being answered", async () => {
-      const page = install({ text: () => LIMIT, answeredAt: Infinity, answering: false, recovering: true });
-      expect((await settle(recover())).error?.blocker).toMatchObject({ code: "usage_limit", thread: THREAD });
+    it("says that the thread's page failed to load when it did", async () => {
+      const page = install({ text: () => "", answeredAt: 0, recovering: true, body: ERROR_PAGE, bodyAfterEnter: true });
+      expect((await settle(recover())).error?.blocker).toMatchObject({ code: "chatgpt_error_page", thread: THREAD });
       expect(page.lastReadAt).toBeLessThan(2);
+    });
+
+    it.each([
+      ["an expired session", { text: EXPIRED, title: "Chat" }, "login_required"],
+      ["a Cloudflare check that shows only in the page title", { text: "", title: "Just a moment..." }, "cloudflare_check"]
+    ])("stops at once for %s", async (_what, { text, title }, code) => {
+      const page = install({ text: () => text, answeredAt: Infinity, answering: false, recovering: true, title, resting: { answeringUntil: 0, text: () => text } });
+      expect((await settle(recover())).error?.blocker).toMatchObject({ code, thread: THREAD });
+      expect(page.lastReadAt).toBeLessThan(2);
+    });
+
+    it("waits for its turn when the tab is answering another conversation, and names the text there", async () => {
+      install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 60, text: () => PERMISSION, url: ELSEWHERE } });
+      expect((await settle(recover(20_000))).error?.blocker).toMatchObject({ code: "response_in_progress", message: expect.stringContaining("permission_required") });
+    });
+
+    it.each([
+      ["an answer that is still being written", true, "still_generating"],
+      ["a thread without an answer", false, "no_recoverable_answer"]
+    ])("is named when the budget ends on %s", async (_what, answering, code) => {
+      install({ text: () => LIMIT, answeredAt: Infinity, answering, recovering: true });
+      expect((await settle(recover(20_000))).error?.blocker).toMatchObject({ code, message: expect.stringContaining("usage_limit") });
     });
   });
 
-  it("is not looked for on ChatGPT's own error page", async () => {
-    for (const body of ["Something went wrong. Please try again later.", "ChatGPT hit a snag\nSomething went wrong. Please try again later.\nGo to Home", "문제가 생겼습니다. 나중에 다시 시도하세요."]) {
-      const page = { textSample: body, blockerScanTextSample: body, visibleButtonLabels: [], hasComposer: false };
-      expect(detectChatGptPageBlocker(page), body).toBeUndefined();
-      expect(detectChatGptPageBlocker({ ...page, hasComposer: true })?.code, body).toBe("usage_limit");
-    }
-    install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 0, text: () => "" }, body: "Something went wrong. Please try again later." });
+  it.each([
+    ERROR_PAGE,
+    "ChatGPT hit a snag\nSomething went wrong. Please try again later.\nGo to Home",
+    "ChatGPT hit a snag\nSomething went wrong. Try again to continue\nTry again",
+    "ChatGPT에 문제가 발생했습니다\n문제가 생겼습니다. 나중에 다시 시도하세요.\n홈으로 이동"
+  ])("is not a limit on ChatGPT's own error page: %s", async (body) => {
+    const page = { textSample: body, blockerScanTextSample: body, visibleButtonLabels: [] };
+    expect(detectChatGptPageBlocker(page)?.code).toBe("chatgpt_error_page");
+    expect(detectChatGptPageBlocker({ ...page, hasComposer: true })?.code).not.toBe("chatgpt_error_page");
+    install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 0, text: () => "" }, body });
     expect((await settle(getChatGptBrowserStatus({ port: 19333 }), 5_000)).value?.blocker?.code).toBe("chatgpt_error_page");
   });
 
   it("leaves the status of an answering tab at response_in_progress", async () => {
     install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 60, text: () => PERMISSION } });
     const { value } = await settle(getChatGptBrowserStatus({ port: 19333 }), 5_000);
-    expect(value?.blocker?.code).toBe("response_in_progress");
+    expect(value?.blocker).toMatchObject({ code: "response_in_progress", message: expect.stringContaining("permission_required") });
   });
 });
 
 const THREAD = "https://chatgpt.com/c/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const ELSEWHERE = "https://chatgpt.com/c/cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
+const ERROR_PAGE = "Something went wrong. Please try again later.";
 
 function send(timeoutMs = 110_000) {
   return sendChatGptPrompt({ port: 19333, prompt: "a question", targetUrl: THREAD, timeoutMs });
@@ -333,12 +408,18 @@ interface Script {
   text: (seconds: number) => string;
   /** When this request's answer is finished; until then ChatGPT is answering. */
   answeredAt: number;
-  answering?: boolean;
+  answering?: boolean | ((seconds: number) => boolean);
+  /** What is there of the answer while it is still being written. */
+  written?: string;
   recovering?: boolean;
-  /** The page before anything is typed: how long it answers someone else, and its text. */
-  resting?: { answeringUntil: number; text: (seconds: number) => string };
-  /** The whole page, when it has no composer. */
+  /** For how many reads after Enter the page shows a long prompt cut off, without its request marker. */
+  collapsedReads?: number;
+  title?: string;
+  /** The page before anything is typed: how long it answers someone else, its text, and where it is. */
+  resting?: { answeringUntil: number; text: (seconds: number) => string; url?: string };
+  /** The whole page, when it is not a conversation; from the start, or only once the prompt is sent. */
   body?: string;
+  bodyAfterEnter?: boolean;
 }
 
 // A visible tab resting on an existing conversation. Enter posts the prompt.
@@ -353,15 +434,19 @@ function install(script: Script) {
     sleepAt: (at: number, seconds: number) => { sleep = { at, seconds }; }
   };
   const seconds = (since: number) => (Date.now() - since) / 1000;
-  const idle = { title: "Chat", url: THREAD, textSample: "New chat\nProjects\nPro", blockerTextSample: "", visibleButtonLabels: [], modelHints: ["Pro"] };
+  let url = script.resting?.url ?? THREAD;
+  let collapsedReads = script.collapsedReads ?? 0;
+  const idle = { title: script.title ?? "Chat", textSample: "New chat\nProjects\nPro", blockerTextSample: "", visibleButtonLabels: [], modelHints: ["Pro"] };
+  // Opening a thread leaves an error page; a page that fails after Enter stays.
+  const failed = () => script.body !== undefined && (script.bodyAfterEnter ? postedAt > 0 : url !== THREAD || !script.recovering);
   const status = () => {
     const t = seconds(startedAt);
     const generating = t < (script.resting?.answeringUntil ?? 0);
-    const page = { ...idle, blockerScanTextSample: script.resting?.text(t) ?? "", visibilityState: "visible", hasComposer: !generating, generating };
-    return script.body ? { ...page, textSample: script.body, blockerScanTextSample: script.body, hasComposer: false } : page;
+    const page = { ...idle, url, blockerScanTextSample: script.resting?.text(t) ?? "", visibilityState: "visible", hasComposer: !generating && !script.title, generating };
+    return failed() ? { ...page, textSample: script.body, blockerScanTextSample: script.body, hasComposer: false } : page;
   };
   const answer = () => {
-    if (!postedAt) return { ...idle, blockerScanTextSample: "", answer: "an earlier answer", assistantMessageCount: 1, userMessageCount: 1, generating: false, lastUserText: "an earlier question" };
+    if (!postedAt) return { ...idle, url, blockerScanTextSample: "", answer: "an earlier answer", assistantMessageCount: 1, userMessageCount: 1, generating: false, lastUserText: "an earlier question" };
     if (sleep && seconds(postedAt) >= sleep.at) {
       vi.setSystemTime(Date.now() + sleep.seconds * 1000);
       sleep = undefined;
@@ -369,17 +454,24 @@ function install(script: Script) {
     const t = seconds(postedAt);
     page.lastReadAt = t;
     const finished = t >= script.answeredAt;
+    const answering = typeof script.answering === "function" ? script.answering(t) : script.answering !== false;
+    if (failed()) return { ...idle, url, textSample: script.body, blockerScanTextSample: script.body, answer: "", assistantMessageCount: 0, userMessageCount: 0, generating: false };
+    if (collapsedReads > 0) {
+      collapsedReads -= 1;
+      return { ...idle, url, blockerScanTextSample: script.text(t), answer: "the finished answer", assistantMessageCount: 2, userMessageCount: 2, generating: false, lastUserText: page.prompt.slice(0, 5), lastUserCollapsed: true };
+    }
     return {
       ...idle,
+      url,
       blockerScanTextSample: script.text(t),
-      answer: finished ? "the finished answer" : "",
-      assistantMessageCount: finished ? 2 : 1,
+      answer: finished ? "the finished answer" : script.written ?? "",
+      assistantMessageCount: finished || script.written ? 2 : 1,
       userMessageCount: 2,
-      generating: !finished && script.answering !== false,
+      generating: !finished && answering,
       lastUserText: page.prompt
     };
   };
-  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [{ id: "a", type: "page", title: "ChatGPT", url: THREAD, webSocketDebuggerUrl: "ws://fake/a" }] })));
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [{ id: "a", type: "page", title: "ChatGPT", url, webSocketDebuggerUrl: "ws://fake/a" }] })));
   class Socket extends EventTarget {
     static OPEN = 1;
     readyState = 0;
@@ -395,6 +487,10 @@ function install(script: Script) {
         if (request.method === "Runtime.evaluate") {
           const expression = request.params.expression as string;
           if (expression === "document.visibilityState") value = "visible";
+          else if (expression.includes("location.assign(")) {
+            setTimeout(() => { url = THREAD; }, 800);
+            value = true;
+          }
           else if (expression.includes("visibilityState: document.visibilityState")) value = status();
           else if (expression.includes("const surfaces = buttons.map")) value = { surfaces: [{ label: "Chat", checked: true }] };
           else if (expression.includes("consumes usage faster")) value = "absent";
