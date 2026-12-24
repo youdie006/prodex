@@ -5602,10 +5602,12 @@ describe("runCli", () => {
       stdout: (line) => out.push(line),
       stderr: () => {}
     });
-    const stop = setTimeout(() => process.emit("SIGTERM"), 50);
+    // Repeated: a signal sent before the server listens for it is lost, and on a
+    // busy machine a single one after 50 ms left the server running for good.
+    const stop = setInterval(() => process.emit("SIGTERM"), 50);
 
     await expect(start).resolves.toBe(0);
-    clearTimeout(stop);
+    clearInterval(stop);
     expect(out.join("\n")).toContain(`http://127.0.0.1:${port}/mcp?prodex_token=***`);
     expect(out.join("\n")).toContain("prodex_token=***");
     expect(out.join("\n")).not.toContain("super-secret-token");

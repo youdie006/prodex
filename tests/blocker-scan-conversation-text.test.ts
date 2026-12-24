@@ -355,6 +355,11 @@ describe("text that reads as a blocker", () => {
       expect(page.lastReadAt).toBeLessThan(2);
     });
 
+    it("does not stop for a passing text while the thread is still answering", async () => {
+      install({ text: during(0, 10, EXPIRED), answeredAt: 12, recovering: true, resting: { answeringUntil: 60, text: () => "" } });
+      expect((await settle(recover())).value?.answer).toBe("the finished answer");
+    });
+
     it("waits for its turn when the tab is answering another conversation, and names the text there", async () => {
       install({ text: () => "", answeredAt: 0, resting: { answeringUntil: 60, text: () => PERMISSION, url: ELSEWHERE } });
       expect((await settle(recover(20_000))).error?.blocker).toMatchObject({ code: "response_in_progress", message: expect.stringContaining("permission_required") });
