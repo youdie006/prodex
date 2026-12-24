@@ -34,6 +34,20 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## The Maintainer's Watch Runs by Itself 2026-12-24
+
+On the user's go-ahead ("감시 보강, 텔레그램 알림 다 해"). Maintainer tool only, nothing in the npm package or the containers changed.
+
+- The old watch was a script that a chat session had to start again every 30 minutes, and its alerts reached only that chat. It was down for 12.4 h after a reboot on 2026-12-15 and for 6 h on 2026-12-23, when the session itself hung. An audit found more gaps: consults that never finish, 9 of 26 registered consult folders unread, results lost when one read failed.
+- The new one lives in `~/.local/share/prodex-maint/watch` on the maintainer's PC (local git repository, commit `040f6a2`; `README.md` and `SPEC.md` there).
+  - A systemd user timer starts one poll a minute, also after a reboot. A cron job starts it again when it stops, and says so.
+  - It reads both browser containers, the PC's own ChatGPT browser, every registered consult folder, the hourly UI watchdog's log and the disks. It never sends, clicks or restarts anything.
+  - Problems go to the user's private Telegram chat in Korean, without project names, file names or chat titles.
+- Built from a written specification, reviewed from three angles (41 findings, all fixed) and checked by an agent that had not worked on it: 157 tests, 540 random histories with about 98,000 blocked consults, 43 live dry polls without a false alarm.
+- Installed at 06:14 UTC. Checked live: the first poll under systemd took 2 s; after stopping the timer and backdating its last sign of life, the guard started it again; a real Telegram message was accepted; `run.sh --status` reports all well.
+- Not covered: the ChatGPT browsers of the M3, Mac mini and M4 hosts. Not tested: a real reboot.
+- 02:18 UTC the same day: the PC ran low on memory and its memory guard (`earlyoom`) ended 15 Chrome tabs, among them the ChatGPT tabs of the PC and of the WSL container. No consult was running. Both tabs were reopened within 4 minutes and were still logged in.
+
 ## Blocker Scan Read the User's Own Words, Container Swaps and Release 0.40.68 2026-12-24
 
 On the user's go-ahead ("오탐 수정, 감시 보강, 텔레그램 알림 다 해") after a read-only investigation of the consult lost on 2026-12-21.
@@ -45,7 +59,7 @@ On the user's go-ahead ("오탐 수정, 감시 보강, 텔레그램 알림 다 �
 **Change**: main PR #155 (`22763ff`, `ed37ad2`, `886a657`, merge `c471144`), container PR #156 (merge `25014f4`). See the changelog for the behaviour.
 - 115 tests in a new file. 22, 19 and 24 of them failed before the three commits.
 - Two rounds of independent review, two reviewers each. The second round reproduced two regressions of the second commit: `recover` missed a Cloudflare check that shows only in the page title, and without a browser window an expired session lost the recovery command. Both are fixed in the third commit.
-- Undoing the change one part at a time in a private copy: one part went unnoticed (the 30 s hold in `recover`). Its test follows in a separate PR.
+- Undoing the change one part at a time in a private copy: one part went unnoticed (the 30 s hold in `recover`). Its test came with main PR #157 and container PR #158, tests only.
 - CI: all 7 checks passed on both PRs.
 - Not covered: the logged-in check still reads sidebar chat titles, and a continued send that starts on ChatGPT's error page is still refused.
 
@@ -53,7 +67,7 @@ On the user's go-ahead ("오탐 수정, 감시 보강, 텔레그램 알림 다 �
 
 **Release 0.40.68**: commit `97130ac`, tag `v0.40.68`, https://github.com/youdie006/prodex/releases/tag/v0.40.68 (05:35:17 UTC). Publish run 51515983975 passed on the first try.
 - The local `release:verify` failed three times on the maintainer's PC (load 60 to 100 on 8 cores), each time with 1 or 2 different tests at their 30 s limit and nothing else. The last time the two files passed alone (259 tests), followed by typecheck, build, `smoke:package` and `doctor`. The maintainer's release script now does this by itself, only when every failure is a time limit.
-- One of them is a race in the test, not only load: it sent the stop signal once, 50 ms after starting a server.
+- One of them was a race in the test, not only load: it sent the stop signal once, 50 ms after starting a server. PR #157 makes it wait for the server, as the container line already did.
 - Installed: WSL host, M3 and Mac mini report `0.40.68`; the watchdog's maintainer checkout is at `97130ac` and built.
 - MacBook M4: not installed. It has been offline since about 2026-12-19 and is still on `0.40.66`.
 
