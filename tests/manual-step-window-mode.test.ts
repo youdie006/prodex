@@ -35,6 +35,15 @@ describe("a manual browser step when the browser has no window", () => {
     }
   });
 
+  // The prompt is already in ChatGPT: the answer has to be collected, not asked for again.
+  it.each([{ virtual_display: 99 }, { headless: true }])("keeps the recovery of a submitted prompt: %o", (launch) => {
+    const recovery = "Do not automatically resend. Collect the original answer with `prodex pro browser recover --target-url https://chatgpt.com/c/x --request-id 0123456789abcdef0123456789abcdef` after resolving the blocker.";
+    const out = manualBrowserStepForWindowMode({ ...loginRequired, next_step: `${loginRequired.next_step} ${recovery}` }, { port: 9444, ...launch }, 9444, commands);
+    expect(out.next_step).toContain("no window to do this in");
+    expect(out.next_step).toContain(recovery);
+    expect(out.next_step).not.toMatch(/retry/);
+  });
+
   it("leaves a headed browser's advice alone - there the window is real", () => {
     expect(manualBrowserStepForWindowMode(loginRequired, { port: 9444 }, 9444, commands)).toBe(loginRequired);
   });

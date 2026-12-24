@@ -3702,12 +3702,15 @@ export function manualBrowserStepForWindowMode<T extends { code: string; next_st
 ): T {
   if (!MANUAL_BROWSER_STEP_CODES.has(blocker.code)) return blocker;
   if (!launch || launch.port !== port) return blocker;
+  // A prompt that was already sent is collected afterwards, not sent again.
+  const submitted = /Do not automatically resend\.[\s\S]*$/.exec(blocker.next_step ?? "")?.[0];
+  const then = submitted ? `. ${submitted}` : ", then retry.";
   if (launch.headless === true) {
     return {
       ...blocker,
       next_step:
         `The dedicated browser runs headless, with no window to do this in. Run \`${commands.visibleRecovery}\` ` +
-        "to switch it to a visible window through the guarded path, complete the step there, then retry."
+        `to switch it to a visible window through the guarded path, and complete the step there${then}`
     };
   }
   if (launch.virtual_display !== undefined) {
@@ -3715,7 +3718,7 @@ export function manualBrowserStepForWindowMode<T extends { code: string; next_st
       ...blocker,
       next_step:
         "The dedicated browser runs on a virtual display, with no window to do this in. Close it yourself when no " +
-        `consult is running, then run \`${commands.headedLogin}\` to complete the step in a visible window, and retry.`
+        `consult is running, then run \`${commands.headedLogin}\` to complete the step in a visible window${then}`
     };
   }
   return blocker;
