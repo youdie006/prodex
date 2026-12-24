@@ -426,17 +426,38 @@ export const CHATGPT_USER_MESSAGE_BUBBLE_SELECTOR = '[data-user-message-bubble="
 // 2026-11-24, ChatGPT shows an answer's progress lines in its turn but outside
 // the message unit, as markdown in an activity stack, until the answer is
 // complete. A progress line containing "model limit" stopped a Pro send as
-// usage_limit; whatever the model writes is not a page blocker.
+// usage_limit; whatever the model writes is not a page blocker. (The spacing
+// attribute was gone from the page by 2026-12-24.)
+// The whole turn unit is left out, not only the message in it: the names of the
+// files attached to a sent message sit beside the message (2026-12-24).
 export const CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS =
-  `[data-message-author-role],${CHATGPT_USER_MESSAGE_BUBBLE_SELECTOR},[data-markdown-text-style],[data-spacing="activity"],script,style,noscript,[aria-hidden="true"],div[role="textbox"],textarea,[contenteditable="true"]`;
+  `[data-message-author-role],[data-chatgpt-search-unit-key],${CHATGPT_USER_MESSAGE_BUBBLE_SELECTOR},[data-markdown-text-style],[data-spacing="activity"],script,style,noscript,[aria-hidden="true"],div[role="textbox"],textarea,[contenteditable="true"]`;
 // Text scanned for PAGE BLOCKERS (captcha/usage-limit/cloudflare/...) also
 // excludes the sidebar/nav: a past-chat title like "usage limit reset" or
 // "verify human" in the history list must not be matched as a live blocker.
 // For the same reason it excludes links to conversations, projects and GPTs
 // wherever they are listed: a project's home page lists its conversations in
 // the page body (measured 2026-11-23), and those titles are the user's words.
-export const CHATGPT_BLOCKER_SCAN_EXCLUDED_ANCESTORS =
-  `${CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS},nav,aside,[role="navigation"],a[href*="/c/"],a[href^="/g/"],a[href*="chatgpt.com/g/"]`;
+// The same goes for every other place that shows what the user or the model
+// wrote, all read from live pages on 2026-12-24 (the title, as a button in a
+// saved chat, is the whole sent prompt for the first seconds and stopped that
+// send as permission_required on 2026-12-21):
+export const CHATGPT_BLOCKER_SCAN_EXCLUDED_ANCESTORS = [
+  CHATGPT_RUNTIME_BLOCKER_TEXT_EXCLUDED_ANCESTORS,
+  'nav,aside,[role="navigation"],a[href*="/c/"],a[href^="/g/"],a[href*="chatgpt.com/g/"]',
+  // The conversation title, plain or as a menu button.
+  'header[data-app-shell-titlebar],[data-chat-title-menu]',
+  // A project's name on its home page.
+  "h1 button",
+  // Suggestion cards on the home page, titled after the user's mail and issues.
+  "[data-dismissible][data-composer-mode]",
+  // The names of the files waiting in the composer.
+  "[data-composer-attachments]",
+  // The running step's title in both of its layouts, the header over the
+  // finished steps, and the screen-reader copy of the answer ("Response
+  // complete: ...").
+  "[data-activity-text-slot],[data-live-response-surface],[data-turn-disclosure-button],[data-thread-find-skip][aria-live]"
+].join(",");
 // Messages no longer carry data-message-author-role; a turn is a search unit
 // (both attributes measured 2026-11-03). Without them an open "Edit message"
 // editor, a form with a Send button inside the turn, counted as a second
@@ -963,7 +984,7 @@ export function inferLoggedInLikely(
 }
 
 function isChatGptAuthControlLabel(label: string): boolean {
-  return /^(?:log in|sign up(?: for free)?|로그인|회원가입|무료로 가입)$/i.test(label.trim());
+  return /^(?:log in|sign up(?: for free)?|로그인|(?:무료로?\s*)?회원\s*가입|무료로 가입)$/i.test(label.trim());
 }
 
 export function isUsableChatGptAnswer(answer: string): boolean {
@@ -1511,7 +1532,9 @@ export function detectChatGptBlocker(
       next_step: "Wait for the limit to reset or choose an available model in the browser."
     };
   }
-  if (/additional verification|required verification|verify your account|permission required|account verification|권한|추가 인증|계정 인증|인증 필요/i.test(haystack)) {
+  // The bare word "권한" is ordinary vocabulary, also in ChatGPT's own Korean
+  // interface; a prompt says what is asked of it.
+  if (/additional verification|required verification|verify your account|permission required|account verification|권한(?:이|을|를)\s*(?:필요|없|허용|요청|거부|부여)|권한\s*(?:부여|허용|요청)(?:이|가)\s*필요|권한\s*필요|필요한\s*권한|허용할까요|추가 인증|계정 인증|인증 필요/i.test(haystack)) {
     return {
       code: "permission_required",
       message: "ChatGPT requires account verification or permission handling.",
@@ -1533,7 +1556,7 @@ export function detectChatGptBlocker(
 // 더 빠르게 소진합니다" / "... 사용 한도에 더 빨리 도달할 수 있습니다." with
 // "추론 수준 조정" and "알겠습니다".
 const CHATGPT_PRO_USAGE_NOTICE_TEXT =
-  /pro consumes usage faster|you may reach your usage limit sooner|사용\s*한도를\s*더\s*빠르게\s*소진합니다|사용\s*한도에\s*더\s*빨리\s*도달할\s*수\s*있습니다/gi;
+  /pro consumes usage faster|you may reach your usage limit sooner|사용\s*한도를\s*더\s*빠르게\s*소진(?:합니다)?|사용\s*한도에\s*더\s*빨리\s*도달할\s*수\s*있습니다/gi;
 
 function withoutProUsageNotice(text: string): string {
   return text.replace(CHATGPT_PRO_USAGE_NOTICE_TEXT, " ");
@@ -1589,6 +1612,10 @@ function chatGptServiceErrorBlocker(): NonNullable<ChatGptBrowserStatus["blocker
 }
 
 export function detectChatGptPageBlocker(state: ChatGptPageTextState & { title?: string; hasComposer?: boolean }): ChatGptBrowserStatus["blocker"] | undefined {
+  // ChatGPT's error page says "Please try again later", which reads as a reached
+  // limit. Reads for an answer do not look for the composer, but the whole page
+  // has to consist of the error's words.
+  if (state.hasComposer !== true && looksLikeChatGptErrorPage({ bodyText: state.textSample, hasComposer: false })) return chatGptErrorPageBlocker();
   // Blocker scan uses the nav-excluded sample so a sidebar chat title cannot
   // fake a blocker. Exact login/signup controls may live in nav, but other
   // navigation labels cannot supply challenge, captcha, or limit evidence.
@@ -1640,7 +1667,7 @@ function hasLikelyChatGptLoginPrompt(haystack: string): boolean {
   const hasSpecificSignup = /sign up for free|무료로 가입/i.test(haystack);
   const hasLogin = /\blog in\b|로그인/i.test(haystack);
   const hasSignup = /\bsign up\b|가입/i.test(haystack);
-  const hasSessionPrompt = /log in to|login to|sign in to|session expired|logged out|다시 로그인|로그인이 필요/i.test(haystack);
+  const hasSessionPrompt = /log in to|login to|sign in to|session (?:has )?expired|logged out|다시 로그인|로그인이 필요/i.test(haystack);
   return hasSpecificSignup || (hasLogin && hasSignup) || hasSessionPrompt;
 }
 
@@ -1662,6 +1689,66 @@ export function chatGptBlockerFromAnswerState(state: {
   blockerButtonLabels?: string[];
 }):ChatGptBrowserStatus["blocker"] | undefined {
   return detectChatGptPageBlocker(state);
+}
+
+// How long a match has to stand while ChatGPT is answering. A page that is
+// answering is not blocked; a match read then was the sent prompt or a progress
+// line each time (2026-11-23, 2026-11-24, 2026-12-21, 2026-12-24), shown in a
+// place the scan did not know yet. A prompt that waits for the user, such as an
+// approval card, is still there after this.
+const BLOCKER_WHILE_ANSWERING_MS = 30_000;
+// One gap between two reads counts for no more than this, so a machine that
+// slept in between has not watched the match stand.
+const BLOCKER_READ_GAP_MS = 5_000;
+
+/** The blocker that ends a wait on a page that may be answering, judged over successive reads. */
+function createRuntimeBlockerCheck(): (
+  state: Parameters<typeof detectChatGptPageBlocker>[0] & { generating: boolean }
+) => ChatGptBrowserStatus["blocker"] | undefined {
+  let code: string | undefined;
+  let stoodMs = 0;
+  let readAt = 0;
+  return (state) => {
+    const blocker = detectChatGptPageBlocker(state);
+    // A limit that stops an answer ends its generation, and a progress line can
+    // stand until the answer is complete.
+    if (!blocker || !state.generating || blocker.code === "usage_limit") {
+      code = undefined;
+      return state.generating ? undefined : blocker;
+    }
+    const now = Date.now();
+    stoodMs = blocker.code === code ? stoodMs + Math.min(now - readAt, BLOCKER_READ_GAP_MS) : 0;
+    code = blocker.code;
+    readAt = now;
+    return stoodMs >= BLOCKER_WHILE_ANSWERING_MS ? blocker : undefined;
+  };
+}
+
+/**
+ * Whether a blocker ends the wait. A limit or permission notice does not take
+ * back an answer that is already complete, and the text may be the user's own.
+ * The other blockers mean the session was interrupted, so what is on the page
+ * may be cut short.
+ */
+function endsWait(
+  blocker: ChatGptBrowserStatus["blocker"] | undefined,
+  answered: boolean
+): blocker is NonNullable<ChatGptBrowserStatus["blocker"]> {
+  return blocker !== undefined && !(answered && (blocker.code === "usage_limit" || blocker.code === "permission_required"));
+}
+
+/** For an answer that is returned although the page also shows text that reads as a blocker. */
+function pageTextBesideAnswerWarning(state: Parameters<typeof detectChatGptPageBlocker>[0]): string | undefined {
+  const blocker = detectChatGptPageBlocker(state);
+  return blocker
+    ? `page_text_beside_answer: the page with this answer also shows text that reads as ${blocker.code}. If that is a real notice, the answer may be cut short or written by another model; check the conversation.`
+    : undefined;
+}
+
+/** For a wait that ends, or a tab that is busy, while the page shows text that was not called a blocker. */
+function pageTextNote(state: Parameters<typeof detectChatGptPageBlocker>[0] | undefined): string {
+  const blocker = state && detectChatGptPageBlocker(state);
+  return blocker ? ` The page also shows text that reads as ${blocker.code}; check it before waiting again.` : "";
 }
 
 /**
@@ -1977,7 +2064,7 @@ export function chatGptErrorPageBlocker(): NonNullable<ChatGptBrowserStatus["blo
     // would show it either way. Not "reload it" either - measured, a project
     // home reloads straight back into this page, while the site root loads.
     next_step:
-      "The page failed to load, which says nothing about the session. Open a normal chat in the visible browser, then retry."
+      "The page failed to load, which says nothing about the session. Open a normal chat in the visible browser before the next send."
   };
 }
 
@@ -2199,9 +2286,9 @@ export async function getChatGptBrowserStatus(options: { port?: number; timeoutM
   const busyBlocker = chatGptBusyBlocker(state);
   const blocker =
     chatGptVisibilityBlocker(state.visibilityState, state.url) ??
+    (busyBlocker && { ...busyBlocker, message: busyBlocker.message + pageTextNote(state) }) ??
     detectChatGptPageBlocker(state) ??
-    chatGptResponseChoiceBlocker(state.awaitingResponseChoice === true) ??
-    busyBlocker;
+    chatGptResponseChoiceBlocker(state.awaitingResponseChoice === true);
   return {
     reachable: true,
     loggedInLikely,
@@ -2802,11 +2889,13 @@ async function recoverCrashedPageBeforeSend(port: number, page: DevtoolsPage): P
   }
 }
 
-// Every alternative is wording measured on the error page itself, anchored so
-// the whole body has to be made of them and nothing else. It may repeat one:
-// the heading and the button carry the same words.
+// Every alternative is wording measured on the error page itself, or, for "hit a
+// snag", "to continue", "go to home" and the Korean ones, read in ChatGPT's own
+// scripts on 2026-12-24; anchored so the whole body has to be made of them and
+// nothing else. It may repeat one: the heading and the button carry the same
+// words.
 const CHATGPT_ERROR_PAGE_BODY =
-  /^(?:(?:something went wrong|please try again later|please try again|try again|다시\s*시도)[.!]?(?:\s+|$))+$/i;
+  /^(?:(?:something went wrong|chatgpt hit a snag|go to home|please try again later|please try again|try again to continue|try again|chatgpt에 문제가 발생했습니다|문제가 (?:생겼|발생했)습니다|나중에 다시 시도하세요|계속하려면 다시 시도하세요|다시\s*시도|홈으로 이동)[.!]?(?:\s+|$))+$/i;
 
 /**
  * ChatGPT's error page: a document whose whole body is a retry affordance.
@@ -4318,11 +4407,18 @@ export async function recoverChatGptAnswerFromThread(
     );
   }
   const currentStatus = await readSettledChatGptPageStatus(page.page);
-  const currentBlocker = detectChatGptPageBlocker(currentStatus);
-  if (currentBlocker) throw new ChatGptBrowserBlockerError(currentBlocker);
   const alreadyOnTarget = chatGptUrlsReferToSameTarget(currentStatus.url, url);
-  const currentBusy = chatGptBusyBlocker(currentStatus);
-  if (!alreadyOnTarget && currentBusy) throw new ChatGptBrowserBlockerError(currentBusy);
+  const currentBusy = alreadyOnTarget ? undefined : chatGptBusyBlocker(currentStatus);
+  if (currentBusy) throw new ChatGptBrowserBlockerError({ ...currentBusy, message: currentBusy.message + pageTextNote(currentStatus) });
+  // Reading an answer needs no quota and no permission, so only an interrupted
+  // session stops a recovery. An error page elsewhere is left by opening the
+  // thread. While the thread is answering, the loop below decides.
+  const stopsRecovery = (blocker: ChatGptBrowserStatus["blocker"] | undefined, onTarget: boolean): blocker is NonNullable<ChatGptBrowserStatus["blocker"]> =>
+    endsWait(blocker, true) && (onTarget || blocker.code !== "chatgpt_error_page");
+  const currentBlocker = detectChatGptPageBlocker(currentStatus);
+  if (!currentStatus.generating && stopsRecovery(currentBlocker, alreadyOnTarget)) {
+    throw new ChatGptBrowserBlockerError({ ...currentBlocker, thread: url });
+  }
   const cdp = await connectCdp(page.page.webSocketDebuggerUrl);
   let state: ChatGptAnswerState | undefined;
   let generating = false;
@@ -4333,12 +4429,14 @@ export async function recoverChatGptAnswerFromThread(
   let completed = false;
   let renderFailed = false;
   let reloadedForRenderFailure = false;
+  let besideAnswer: string | undefined;
   try {
     await cdp.send("Runtime.enable");
     // In-tab navigation (location.assign, not Page.navigate which has crashed the
     // instance) so we read the requested thread, not whatever was open.
     if (!alreadyOnTarget) await navigateIdleChatGptPage(page.page, url);
     const deadline = Date.now() + timeoutMs;
+    const runtimeBlockerCheck = createRuntimeBlockerCheck();
     while (Date.now() < deadline) {
       await sleep(500);
       try {
@@ -4352,13 +4450,16 @@ export async function recoverChatGptAnswerFromThread(
         stableRuns = 0;
         lastAnswer = "";
       }
-      const runtimeBlocker = chatGptBlockerFromAnswerState(state);
-      if (runtimeBlocker) throw new ChatGptBrowserBlockerError(runtimeBlocker);
-      if (!chatGptUrlsReferToSameTarget(state.url, url)) {
+      const onTarget = chatGptUrlsReferToSameTarget(state.url, url);
+      const runtimeBlocker = runtimeBlockerCheck(state);
+      if (stopsRecovery(runtimeBlocker, onTarget)) throw new ChatGptBrowserBlockerError({ ...runtimeBlocker, thread: url });
+      if (!onTarget) {
         stableRuns = 0;
         lastAnswer = "";
         continue;
       }
+      // Remembered: the text may be gone again by the read the answer is taken from.
+      if (runtimeBlocker) besideAnswer = pageTextBesideAnswerWarning(state);
       // A thread that is still loading already has the target URL but no
       // turns (measured 2026-10-06), and judging the request on it refused a
       // recovery of the very request it was asked for.
@@ -4438,10 +4539,10 @@ export async function recoverChatGptAnswerFromThread(
       code === "thread_target_mismatch"
         ? `The visible ChatGPT tab did not settle on the requested conversation. It remained at ${state?.url || "an unreadable page"}.`
         : code === "still_generating"
-          ? "That thread is still generating - the answer is not complete yet."
+          ? `That thread is still generating - the answer is not complete yet.${pageTextNote(state)}`
           : code === "answer_not_stable"
             ? "That thread showed changing answer text through the recovery deadline, so prodex cannot mark it complete."
-            : "No finished assistant answer loaded from that thread (the conversation may not have rendered, or the URL is not the consult thread).";
+            : `No finished assistant answer loaded from that thread (the conversation may not have rendered, or the URL is not the consult thread).${pageTextNote(state)}`;
     throw new ChatGptBrowserBlockerError({
       code,
       message,
@@ -4461,7 +4562,10 @@ export async function recoverChatGptAnswerFromThread(
     ...(state!.modelSlug ? { modelSlug: state!.modelSlug } : {}),
     ...(options.requestId ? { requestId: options.requestId } : {}),
     requestVerified: options.requestId !== undefined,
-    warnings: options.requestId ? [] : ["request_unverified: recovered the latest answer in the named conversation without a request ID. Verify the preceding question before using this as a review."]
+    warnings: [
+      ...(options.requestId ? [] : ["request_unverified: recovered the latest answer in the named conversation without a request ID. Verify the preceding question before using this as a review."]),
+      besideAnswer
+    ].filter((warning): warning is string => Boolean(warning))
   };
 }
 
@@ -4536,7 +4640,8 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     }
   }
   status = await ensureVisibleChatGptPage(port, page, status);
-  let blocker = detectChatGptPageBlocker(status);
+  const queuedBlockerCheck = createRuntimeBlockerCheck();
+  let blocker = queuedBlockerCheck(status);
   // Only a check prodex's own reload brought on is waited out; one already on
   // the page when the send arrived stops it as before.
   if (blocker?.code === "cloudflare_check" && reloadedBeforeSend) {
@@ -4554,7 +4659,8 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       };
     }
   }
-  if (blocker) {
+  // ChatGPT's error page is not the end of a send; it is left below.
+  if (blocker && blocker.code !== "chatgpt_error_page") {
     throw new ChatGptBrowserBlockerError(blocker);
   }
   // Busy handling must run BEFORE the composer readiness assert: a thread
@@ -4575,8 +4681,8 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     while (busyBlocker && Date.now() < busyDeadline) {
       await sleep(3_000);
       status = await evaluateOnPage<ChatGptPageStatus>(page, statusExpression());
-      const midBlocker = detectChatGptPageBlocker(status);
-      if (midBlocker) throw new ChatGptBrowserBlockerError(midBlocker);
+      const midBlocker = queuedBlockerCheck(status);
+      if (midBlocker && midBlocker.code !== "chatgpt_error_page") throw new ChatGptBrowserBlockerError(midBlocker);
       busyBlocker = chatGptBusyBlocker(status);
       if (busyBlocker) emitProgress("waiting", "tab busy with another response; waiting");
     }
@@ -4589,7 +4695,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       busyBlocker = chatGptBusyBlocker(status);
     }
   }
-  if (busyBlocker) throw new ChatGptBrowserBlockerError(busyBlocker);
+  if (busyBlocker) throw new ChatGptBrowserBlockerError({ ...busyBlocker, message: busyBlocker.message + pageTextNote(status) });
   // ChatGPT's error page does not come back on a reload - measured: a project
   // home that failed reloaded straight back into it - and the tab then stays
   // there for every later send, including the retry its own blocker asks for.
@@ -4912,6 +5018,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
 
   const started = Date.now();
   const acceptDeadline = computePromptAcceptanceDeadline(timeoutMs, started);
+  const runtimeBlockerCheck = createRuntimeBlockerCheck();
   let accepted = false;
   let finalState: ChatGptAnswerState | undefined;
   let expandingPolls = 0;
@@ -4925,8 +5032,12 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       // poll rather than aborting the whole send.
       continue;
     }
-    const runtimeBlocker = chatGptBlockerFromAnswerState(finalState);
-    if (runtimeBlocker) throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId));
+    const runtimeBlocker = runtimeBlockerCheck(finalState);
+    // A long prompt is shown cut off at first, without the marker that ties the answer to it.
+    const mayBeAnswered = chatGptUserTurnStillExpanding(finalState, expandingPolls) || requestMatches(finalState);
+    if (endsWait(runtimeBlocker, mayBeAnswered && hasFreshChatGptAnswer(finalState))) {
+      throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId));
+    }
     dbgSend(`accept-poll url=${finalState.url} user=${finalState.userMessageCount} assistant=${finalState.assistantMessageCount} generating=${finalState.generating}`);
     if (requestMatches(finalState)) {
       if (normalizedTargetUrl) assertChatGptTargetUrlMatches(finalState.url, normalizedTargetUrl);
@@ -4986,6 +5097,8 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
   let nonTextPolls = 0;
   let nonTextSettled = false;
   let renderFailedPolls = 0;
+  // Remembered: the text may be gone again by the read the answer is taken from.
+  let besideAnswer: string | undefined;
   const answerIsStable = createChatGptAnswerStabilityTracker();
   while (Date.now() - started < timeoutMs) {
     await sleep(1000);
@@ -5035,8 +5148,10 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       }
       continue;
     }
-    const runtimeBlocker = chatGptBlockerFromAnswerState(finalState);
-    if (runtimeBlocker) throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId, pinnedThreadUrl));
+    const runtimeBlocker = runtimeBlockerCheck(finalState);
+    const answered = hasFreshChatGptAnswer(finalState) || (finalState.nonTextAnswer === true && !finalState.generating);
+    if (endsWait(runtimeBlocker, answered)) throw new ChatGptBrowserBlockerError(submittedRequestBlocker(runtimeBlocker, requestId, pinnedThreadUrl));
+    if (runtimeBlocker) besideAnswer = pageTextBesideAnswerWarning(finalState);
     if (!pinnedConversationId && Date.now() - started >= PROMPT_DELIVERY_DEADLINE_MS &&
         promptStillLocal(finalState, beforeSubmit.assistantMessageCount)) {
       throw attachSendWarnings(new ChatGptBrowserBlockerError(promptNotDeliveredBlocker(finalState.url, Date.now() - started)), sendWarnings);
@@ -5081,6 +5196,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
     }
   }
   const completed = finalState;
+  besideAnswer ??= completed && pageTextBesideAnswerWarning(completed);
   if (nonTextSettled && completed) {
     emitProgress("answered", "non-text");
     return {
@@ -5092,7 +5208,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       ...(boundProjectId ? { boundProjectId } : {}),
       requestId,
       requestVerified: true,
-      warnings: withDialogNote([...sendWarnings]).filter((warning): warning is string => Boolean(warning))
+      warnings: withDialogNote([...sendWarnings, besideAnswer])
     };
   }
   if (answerSettled && completed && hasFreshChatGptAnswer(completed)) {
@@ -5107,7 +5223,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       ...(boundProjectId ? { boundProjectId } : {}),
       requestId,
       requestVerified: true,
-      warnings: withDialogNote([...sendWarnings, selectionMismatchWarning({ ...(options.model !== undefined ? { model: options.model } : {}), ...(options.effort !== undefined ? { effort: options.effort } : {}), ...(completed.modelSlug !== undefined ? { modelSlug: completed.modelSlug } : {}) })]).filter(
+      warnings: withDialogNote([...sendWarnings, besideAnswer, selectionMismatchWarning({ ...(options.model !== undefined ? { model: options.model } : {}), ...(options.effort !== undefined ? { effort: options.effort } : {}), ...(completed.modelSlug !== undefined ? { modelSlug: completed.modelSlug } : {}) })]).filter(
         (warning): warning is string => Boolean(warning)
       )
     };
@@ -5129,6 +5245,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
       requestVerified: true,
       warnings: withDialogNote([
         ...sendWarnings,
+        besideAnswer,
         ...(selectionMismatchWarning({ ...(options.model !== undefined ? { model: options.model } : {}), ...(options.effort !== undefined ? { effort: options.effort } : {}), ...(completed.modelSlug !== undefined ? { modelSlug: completed.modelSlug } : {}) }) ? [selectionMismatchWarning({ ...(options.model !== undefined ? { model: options.model } : {}), ...(options.effort !== undefined ? { effort: options.effort } : {}), ...(completed.modelSlug !== undefined ? { modelSlug: completed.modelSlug } : {}) }) as string] : []),
         `answer_incomplete: ChatGPT's answer did not reach a stable completed state after ${formatDurationMs(timeoutMs)} (${timeoutMs}ms), so the answer below may be truncated. Do not resend the question. Recover the original answer with --target-url ${pinnedThreadUrl ?? completed.url} --request-id ${requestId} once it finishes.`
       ])
@@ -5145,7 +5262,7 @@ export async function sendChatGptPrompt(options: SendChatGptPromptOptions): Prom
   throw Object.assign(
     new Error(
       `Timed out after ${formatDurationMs(timeoutMs)} (${timeoutMs}ms) waiting for ChatGPT to respond. ` +
-        "Pro reasoning can run many minutes. Do not resend the question; recover the original answer once it finishes."
+        `Pro reasoning can run many minutes. Do not resend the question; recover the original answer once it finishes.${pageTextNote(completed)}`
     ),
     { requestId },
     pinnedThreadUrl ?? completed?.url ? { thread: pinnedThreadUrl ?? completed?.url } : {}
@@ -6993,7 +7110,7 @@ export function statusExpression(): string {
       visibleButtonLabels,
       blockerButtonLabels,
       hasComposer,
-      generating: placeholder || streamingSignalVisible() || visibleButtonLabels.some((label) => generatingControlPattern.test(label)),
+      generating: placeholder || streamingSignalVisible() || blockerButtonLabels.some((label) => generatingControlPattern.test(label)),
       awaitingResponseChoice: Boolean(document.querySelector(${responseChoiceSelector})),
       modelHints: modelHintLines(),
       openDialogText: (([...document.querySelectorAll('[role="dialog"]')].find((d) => d.offsetWidth || d.offsetHeight || d.getClientRects().length)?.innerText) || "").trim().slice(0, 200)
@@ -8274,7 +8391,8 @@ export function answerExpression(): string {
     // Pair only within the latest user turn; a previous reply is not the
     // answer to a new question whose assistant node has not rendered yet.
     const assistant = latestAssistantForLatestUser(messages);
-    const visibleControls = [...document.querySelectorAll('button,[role="button"]')]
+    // Links only in the header: a logged-out page offers "Log in" there, and the text scan leaves the title bar out.
+    const visibleControls = [...document.querySelectorAll('button,[role="button"],header a')]
       .filter((node) => !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length))
       .filter((node) => !node.closest(excludedTextSelector) && !isInsideChatGptTranscriptMessage(node));
     const buttons = visibleControls
@@ -8300,7 +8418,7 @@ export function answerExpression(): string {
       blockerScanTextSample: visibleTextOutsideMessages(blockerScanExcludedSelector, true).slice(0, 12000),
       visibleButtonLabels: buttons,
       blockerButtonLabels,
-      generating: placeholder || streamingSignalVisible() || buttons.some((label) => generatingControlPattern.test(label)),
+      generating: placeholder || streamingSignalVisible() || blockerButtonLabels.some((label) => generatingControlPattern.test(label)),
       awaitingResponseChoice: Boolean(document.querySelector(${responseChoiceSelector})),
       assistantMessageCount: assistantMessages.length,
       userMessageCount: userMessages.length,
