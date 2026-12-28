@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- A `--tool web-search` consult that continued a conversation could switch web search off instead of on, and end as `tool_not_applied` with nothing sent. Measured 2026-12-28: ChatGPT remembers the tool of a conversation's last question and turns it on by itself 1.5 to 3 seconds after the composer appears. prodex had read "off" by then, opened the tools menu, and took the button that had just appeared in the composer, "Remove Web search", for the row in the menu. That happened in 6 of 8 tries on the WSL host with 0.40.68, where a retry repaired it after about 12 seconds, and stopped two consults in the WSL container (2026-12-19 and 2026-12-28). The row is now looked for only outside the composer, the conversation and its title, a tool that has come on in the meantime is left alone, and a menu that is still open after a lost click is used again instead of being given up on.
+
 ## 0.40.68
 
 ### Fixed
