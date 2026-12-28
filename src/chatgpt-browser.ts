@@ -7558,7 +7558,13 @@ export function composerToolsButtonRectExpression(): string {
  * nothing matched the container. Excluding the places a tool name can only be
  * a coincidence keeps the search that works and removes the match that lies.
  */
-const COMPOSER_TOOL_LOOKUP_EXCLUDED_ANCESTORS = 'nav,aside,[role="navigation"],[data-sidebar-item],[data-testid="conversation-turn"],[data-message-author-role]';
+const COMPOSER_TOOL_LOOKUP_EXCLUDED_ANCESTORS = [
+  'nav,aside,[role="navigation"],[data-sidebar-item],header[data-app-shell-titlebar],[data-chat-title-menu]',
+  '[data-testid="conversation-turn"],[data-message-author-role],[data-turn-key],[data-chatgpt-search-unit-key],[data-user-message-bubble]',
+  // An enabled tool stands in the composer as a button that switches it off
+  // ("Remove Web search", measured 2026-12-28).
+  '[data-composer-leading-controls],[contenteditable="true"]'
+].join(",");
 
 export function composerToolEntryRectExpression(label: string): string {
   const candidatesJson = JSON.stringify(composerToolMenuTexts(label).map((text) => text.toLowerCase()));
@@ -7640,8 +7646,16 @@ export async function enableComposerTools(cdp: CdpConnection, labels: readonly s
   const enabled: string[] = [];
   for (const label of labels) {
     const activeProbe = composerToolMenuTexts(label);
-    const already = await cdp.evaluate<{ active?: string[] }>(activeComposerToolsExpression(activeProbe));
-    if ((already?.active ?? []).length > 0) {
+    const isActive = async (waitMs = 0): Promise<boolean> => {
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        const state = await cdp.evaluate<{ active?: string[] }>(activeComposerToolsExpression(activeProbe));
+        if ((state?.active ?? []).length > 0) return true;
+        if (Date.now() >= deadline) return false;
+        await sleep(250);
+      }
+    };
+    if (await isActive()) {
       enabled.push(label);
       continue;
     }
@@ -7674,38 +7688,35 @@ export async function enableComposerTools(cdp: CdpConnection, labels: readonly s
       }
       if (entry.ok && entry.x !== undefined && entry.y !== undefined) break;
     }
+    // A conversation whose last question used the tool turns it on by itself,
+    // 1.5 to 3 s after its composer appears (measured 2026-12-28).
+    if (await isActive()) {
+      await dispatchEscapeKey(cdp);
+      enabled.push(label);
+      continue;
+    }
     if (!entry.ok || entry.x === undefined || entry.y === undefined) {
       await dispatchEscapeKey(cdp);
       const available = entry.available?.length ? ` Menu showed: ${entry.available.slice(0, 12).join(", ")}.` : "";
       throw new Error(`ChatGPT's composer tools menu has no "${label}".${available}`);
     }
     await dispatchMouseClickAt(cdp, entry.x, entry.y);
-    const activeDeadline = Date.now() + 8_000;
-    let active = false;
-    for (;;) {
-      const state = await cdp.evaluate<{ active?: string[] }>(activeComposerToolsExpression(activeProbe));
-      active = (state?.active ?? []).length > 0;
-      if (active || Date.now() >= activeDeadline) break;
-      await sleep(250);
-    }
+    let active = await isActive(8_000);
     if (!active) {
-      // One retry: the menu can close on a click that lands as the popover is
-      // still settling, which looks identical to a refused selection.
-      const retryButton = await cdp.evaluate<RectHit>(composerToolsButtonRectExpression());
-      if (retryButton.ok && retryButton.x !== undefined && retryButton.y !== undefined) {
-        await verifiedClickAt(cdp, retryButton.x, retryButton.y, "composer tools button", true);
-        await sleep(1_000);
-        const retryEntry = await cdp.evaluate<RectHit>(composerToolEntryRectExpression(label));
-        if (retryEntry.ok && retryEntry.x !== undefined && retryEntry.y !== undefined) {
-          await dispatchMouseClickAt(cdp, retryEntry.x, retryEntry.y);
-          const retryDeadline = Date.now() + 8_000;
-          for (;;) {
-            const state = await cdp.evaluate<{ active?: string[] }>(activeComposerToolsExpression(activeProbe));
-            active = (state?.active ?? []).length > 0;
-            if (active || Date.now() >= retryDeadline) break;
-            await sleep(250);
-          }
+      // One retry: a click on the row can be lost, and the menu is then open or
+      // shut. The button is pressed only when it is shut: it would close it.
+      let retryEntry = await cdp.evaluate<RectHit>(composerToolEntryRectExpression(label));
+      if (!retryEntry.ok) {
+        const retryButton = await cdp.evaluate<RectHit>(composerToolsButtonRectExpression());
+        if (retryButton.ok && retryButton.x !== undefined && retryButton.y !== undefined) {
+          await verifiedClickAt(cdp, retryButton.x, retryButton.y, "composer tools button", true);
+          await sleep(1_000);
+          retryEntry = await cdp.evaluate<RectHit>(composerToolEntryRectExpression(label));
         }
+      }
+      if (retryEntry.ok && retryEntry.x !== undefined && retryEntry.y !== undefined) {
+        await dispatchMouseClickAt(cdp, retryEntry.x, retryEntry.y);
+        active = await isActive(8_000);
       }
     }
     if (!active) throw new Error(`Selected "${label}" but the composer never showed it as active.`);

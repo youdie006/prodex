@@ -288,7 +288,8 @@ describe("clicking the composer tools trigger", () => {
           hoverExpressions.push(expression);
           return (hoverExpressions.length === 1) as T;
         }
-        if (expression.includes("tool not found in the composer tools menu")) return { ok: true, x: 500, y: 400 } as T;
+        // The click on the row shuts the menu, and the row is gone with it.
+        if (expression.includes("tool not found in the composer tools menu")) return { ok: !sent.some((event) => event.type === "mousePressed" && event.x === 500), x: 500, y: 400 } as T;
         throw new Error(`Unexpected evaluation: ${expression.slice(0, 80)}`);
       },
       async send(method: string, params: Record<string, unknown>): Promise<unknown> {
