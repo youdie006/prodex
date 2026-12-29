@@ -34,6 +34,31 @@ Release commit `f9e6cfc` on `main` (cut after PR #138, merge `3ef3f43`); tag `v0
 - MacBook M4: `ssh m4` timed out, so it still runs 0.40.51. Scratchpad `m4install-0.40.63.sh` has to be run once M4 answers.
 - The containers already carry the fix, through container PR #139 (`c46b69a`).
 
+## A Tool Switched Off Instead of On, Container Swaps and Release 0.40.69 2026-12-28
+
+On the user's go-ahead ("고쳐") after the new watch reported a blocked consult.
+
+**Cause**
+- 07:34 UTC, WSL container: a web-search consult that continued a conversation stopped as `tool_not_applied`, 10.5 s after it was created. Nothing was sent. The same had happened on 2026-12-19.
+- ChatGPT turns the tool of a conversation's last question on by itself, 1.5 to 3 s after the composer of the reopened conversation appears. prodex took the button that had just appeared in the composer, "Remove Web search", for the row in the tools menu.
+- Measured on the WSL host. That the container then had no retry because the menu was still open is inferred from the timing of the two consults, not observed.
+
+**Change**: main PR #159 (`55eb2fd`, merge `29b38d3`), container PR #160 (merge `ff59e44`). See the changelog for the behaviour.
+- 12 tests in a new file, 9 failed before. Undoing the change part by part, each part is noticed.
+- Same conversation, both builds in turn, nothing sent: 0.40.68 switched the tool off in 6 of 8 tries (9.4 s on average), the fix in 0 of 8 (2.1 s).
+- CI: all 7 checks passed on both PRs.
+
+**Container swaps** to `ff59e44`: WSL image `90473a94cb9f` (healthy 09:14:00 UTC), M3 image `1ee106bbbb93` (healthy 09:14:28 UTC).
+- 08:29 to 09:14 UTC the PC was overloaded (load up to 220 on 8 cores) and the WSL container repeatedly did not answer. No blocked consult was recorded in it. The image build and the release verification ran at the same time and added to it: run them one after the other.
+- The first release run was suspended during its local verification (a stopped background job, cause not found), before anything was published. It was started again at about 09:17 UTC, detached and at low priority.
+
+**Release 0.40.69**: commit `8eb916f`, tag `v0.40.69`, https://github.com/youdie006/prodex/releases/tag/v0.40.69 (09:43:49 UTC). Local `release:verify` passed. Publish run 52265174759 passed on the first try.
+- Installed: WSL host, M3 and Mac mini report `0.40.69`; the watchdog's maintainer checkout is at `8eb916f`. MacBook M4: `0.40.69` on 2026-12-29 (01:40 UTC), and its MCP server answers with that version.
+
+**Live checks**, from temp directories, tabs returned home:
+- WSL host with the build of the PR, WSL container and M3 container after the swap: a web search in a new chat and a second one as a follow-up in the same chat. All six completed.
+- Not tested with a send: the published package itself on any host, the Mac mini, and the MacBook M4, whose ChatGPT tab is hidden behind other tabs (`tab_not_visible`).
+
 ## The Maintainer's Watch Runs by Itself 2026-12-24
 
 On the user's go-ahead ("감시 보강, 텔레그램 알림 다 해"). Maintainer tool only, nothing in the npm package or the containers changed.
@@ -69,7 +94,7 @@ On the user's go-ahead ("오탐 수정, 감시 보강, 텔레그램 알림 다 �
 - The local `release:verify` failed three times on the maintainer's PC (load 60 to 100 on 8 cores), each time with 1 or 2 different tests at their 30 s limit and nothing else. The last time the two files passed alone (259 tests), followed by typecheck, build, `smoke:package` and `doctor`. The maintainer's release script now does this by itself, only when every failure is a time limit.
 - One of them was a race in the test, not only load: it sent the stop signal once, 50 ms after starting a server. PR #157 makes it wait for the server, as the container line already did.
 - Installed: WSL host, M3 and Mac mini report `0.40.68`; the watchdog's maintainer checkout is at `97130ac` and built.
-- MacBook M4: not installed. It has been offline since about 2026-12-19 and is still on `0.40.66`.
+- MacBook M4: offline from about 2026-12-19; `0.40.68` was installed when it came back on 2026-12-28 (07:47 UTC).
 
 **Live checks**, from temp directories, tabs returned home:
 - WSL host, 0.40.68: the prompt that failed 3 of 3 times on 0.40.67 completed, and so did one with the full phrases "접근 권한이 필요합니다" and "usage limit".
